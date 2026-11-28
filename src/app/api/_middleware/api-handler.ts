@@ -83,7 +83,7 @@ export async function getAuthenticatedUser(request: NextRequest) {
 /**
  * Get resource with ownership check
  */
-export async function getResourceWithOwnership(
+export async function getResourceWithOwnership<Row extends object = Record<string, unknown>>(
   request: NextRequest,
   table: string,
   id: string,
@@ -96,7 +96,7 @@ export async function getResourceWithOwnership(
     .select(fields)
     .eq('id', id)
     .eq('user_id', user.id)
-    .single();
+    .single<Row>();
   
   if (error || !data) {
     const resourceName = table.charAt(0).toUpperCase() + table.slice(1, -1); // Convert 'bots' to 'Bot'
@@ -111,12 +111,12 @@ export const BOT_RESPONSE_FIELDS = 'id, user_id, name, exchange, pair, max_posit
 /**
  * Get bot with ownership check
  */
-export async function getBotWithOwnership(
+export async function getBotWithOwnership<Bot extends object = { id: string }>(
   request: NextRequest,
   botId: string,
   fields: string = 'id'
 ) {
-  const { resource: bot, user, supabase } = await getResourceWithOwnership(
+  const { resource: bot, user, supabase } = await getResourceWithOwnership<Bot>(
     request, 
     'bots', 
     botId, 

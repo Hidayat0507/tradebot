@@ -7,7 +7,7 @@ export async function POST(
 ) {
   try {
     const { id } = await props.params
-    const { bot, user, supabase } = await getBotWithOwnership(request, id, 'enabled')
+    const { bot, user, supabase } = await getBotWithOwnership<{ enabled: boolean }>(request, id, 'enabled')
     const { data, error } = await supabase
       .from('bots')
       .update({ enabled: !bot.enabled })

@@ -20,7 +20,9 @@ export async function GET(
 ) {
   try {
     const { id } = await props.params;
-    const { bot } = await getBotWithOwnership(request, id, `${BOT_RESPONSE_FIELDS}, webhook_secret`)
+    const { bot } = await getBotWithOwnership<Record<string, unknown> & { webhook_secret: string | null }>(
+      request, id, `${BOT_RESPONSE_FIELDS}, webhook_secret`
+    )
     const { webhook_secret, ...settings } = bot
     return successResponse({ ...settings, has_webhook_secret: Boolean(webhook_secret) })
   } catch (error) {
