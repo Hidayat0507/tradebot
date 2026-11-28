@@ -2,7 +2,7 @@
 
 import { EmptyState } from '@/components/empty-state'
 import { friendlyError } from '@/lib/friendly-error'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/utils/supabase/client'
 import { Button } from "@/components/ui/button"
@@ -29,6 +29,7 @@ export default function BotsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [showDeleteDialog, setShowDeleteDialog] = useState<string | null>(null)
+  const deleteDialog = useRef<HTMLDialogElement>(null)
   const supabase = createClient()
 
   const handleError = useCallback((err: unknown) => {
@@ -72,6 +73,12 @@ export default function BotsPage() {
     }
   }
 
+  function confirmDelete(botId: string) {
+    setError(null)
+    setShowDeleteDialog(botId)
+    deleteDialog.current?.showModal()
+  }
+
   async function handleDeleteBot(botId: string) {
     try {
       setError(null)
@@ -81,8 +88,8 @@ export default function BotsPage() {
         .eq('id', botId)
 
       if (deleteError) throw deleteError
-      await loadBots() // Reload the list
-      setShowDeleteDialog(null) // Close dialog
+      deleteDialog.current?.close()
+      await loadBots()
     } catch (err) {
       handleError(err)
     }
@@ -126,7 +133,7 @@ export default function BotsPage() {
             <div className="mt-3 grid grid-cols-3 gap-2">
               <Button asChild variant="default" size="sm"><Link href={`/bots/${bot.id}`}>View</Link></Button>
               <Button variant={bot.enabled ? "secondary" : "primary"} size="sm" onClick={() => handleToggleBot(bot)}>{bot.enabled ? 'Pause' : 'Activate'}</Button>
-              <Button variant="destructive" size="sm" onClick={() => setShowDeleteDialog(bot.id)} aria-label={`Delete ${bot.name}`}>Delete</Button>
+              <Button variant="destructive" size="sm" onClick={() => confirmDelete(bot.id)} aria-label={`Delete ${bot.name}`}>Delete</Button>
             </div>
           </li>
         ))}
@@ -179,7 +186,8 @@ export default function BotsPage() {
                     <Button 
                       variant="destructive"
                       size="sm"
-                      onClick={() => setShowDeleteDialog(bot.id)}
+                      onClick={() => confirmDelete(bot.id)}
+                      aria-label={`Delete ${bot.name}`}
                     >
                       Delete
                     </Button>
@@ -193,33 +201,29 @@ export default function BotsPage() {
 
       </>}
 
-      {/* Delete Confirmation Dialog */}
-      {showDeleteDialog && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-sm w-full border border-gray-200 dark:border-gray-700">
-            <h3 className="text-lg font-medium mb-2 text-gray-900 dark:text-gray-100">Delete Bot</h3>
-            <p className="text-gray-500 dark:text-gray-400 mb-4">
-              Are you sure you want to delete this bot? This action cannot be undone.
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button 
-                variant="default"
-                size="sm"
-                onClick={() => setShowDeleteDialog(null)}
-              >
-                Cancel
-              </Button>
-              <Button 
-                variant="destructive"
-                size="sm"
-                onClick={() => handleDeleteBot(showDeleteDialog)}
-              >
-                Delete
-              </Button>
-            </div>
-          </div>
+      <dialog
+        ref={deleteDialog}
+        aria-labelledby="delete-bot-title"
+        aria-describedby="delete-bot-description"
+        onClose={() => setShowDeleteDialog(null)}
+        className="m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-lg border border-gray-200 bg-white p-6 text-gray-900 backdrop:bg-black/50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+      >
+        <h2 id="delete-bot-title" className="mb-2 text-lg font-medium">Delete Bot</h2>
+        <p id="delete-bot-description" className="mb-4 text-gray-500 dark:text-gray-400">
+          Are you sure you want to delete this bot? This action cannot be undone.
+        </p>
+        {error && <p role="alert" className="mb-4 text-red-600 dark:text-red-300">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" onClick={() => deleteDialog.current?.close()}>Cancel</Button>
+          <Button
+            type="button"
+            variant="destructive"
+            onClick={() => { if (showDeleteDialog) void handleDeleteBot(showDeleteDialog) }}
+          >
+            Delete
+          </Button>
         </div>
-      )}
+      </dialog>
     </div>
   )
 }

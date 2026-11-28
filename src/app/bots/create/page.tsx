@@ -6,14 +6,14 @@ import { CreateBotForm } from './components/create-bot-form'
 
 export default function CreateBotPage() {
   return (
-    <div className="container mx-auto py-10">
-      <div className="grid gap-6 md:grid-cols-2">
+    <div className="container mx-auto px-4 py-10">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         <div className="space-y-6">
           <div>
-            <h2 className="text-2xl font-bold tracking-tight">Create Bot</h2>
+            <h1 className="text-2xl font-bold tracking-tight">Create Bot</h1>
             <p className="text-muted-foreground">Configure your trading bot settings and API credentials.</p>
           </div>
-          <Card className="p-6">
+          <Card className="p-4 sm:p-6">
             <CreateBotForm />
           </Card>
         </div>

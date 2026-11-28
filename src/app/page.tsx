@@ -24,7 +24,7 @@ export default async function HomePage() {
         <LandingNavbar />
         <LandingHero />
       </div>
-      <main className="flex flex-col gap-0">
+      <div className="flex flex-col gap-0">
         <FeatureHighlights />
         <HowItWorks />
         <PricingPreview />
@@ -32,7 +32,7 @@ export default async function HomePage() {
         </div>
         <FAQSection />
         <FinalCTA />
-      </main>
+      </div>
     </div>
   )
 }

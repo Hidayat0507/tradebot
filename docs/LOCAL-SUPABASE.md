@@ -87,8 +87,10 @@ hosted database by the local scripts.
 - `supabase:reset` is optional and destructive to this local database only. The
   e2e runner itself uses pending migrations and never resets your database.
 
-Validated in this run: 55 HTTP/API e2e checks and 49 pgTAP RLS checks passed,
-along with the offline unit and database suites.
+The HTTP runner prints its check count and the pgTAP summary prints the current
+RLS check count. To include the browser regressions, set
+`TRADEBOT_PLAYWRIGHT_MODULE` to the absolute path to a locally installed
+Playwright module with Chromium available, then run `npm run test:e2e:local`.
 
 The wrappers use explicit `--local` for database commands and do not offer hosted
 flags. Do not run `supabase link`, `db push`, or `db reset --linked` for this workflow.

@@ -13,7 +13,6 @@ This document provides comprehensive documentation for the Trading Bot API, whic
   - [Example Requests](#example-requests)
   - [Response Format](#response-format)
   - [Error Handling](#error-handling)
-- [Status API](#status-api)
 - [TradingView Integration](#tradingview-integration)
 - [Market Data Caching](#market-data-caching)
 - [Best Practices](#best-practices)
@@ -45,11 +44,11 @@ All requests to the webhook API must include the bot's webhook secret for authen
 
 ### Trade Size Parameters
 
-You must specify one of the following parameters to determine the size of your trade:
+Specify a size with one of the following parameters, or use the bot’s default order size:
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `order_size` | number | Percentage of available balance to use (25, 50, 75, or 100). If not provided, defaults to the bot's configured order_size or 100% |
+| `order_size` | number | Percentage of available balance to use. If omitted, the bot’s configured default order size applies. |
 | `amount` | number | Direct amount to trade (e.g., 0.001 BTC). Takes precedence over order_size if both are provided |
 
 ### Optional Parameters
@@ -128,19 +127,20 @@ You must specify one of the following parameters to determine the size of your t
 ```json
 {
   "success": true,
-  "trade": {
-    "id": "123456",
-    "user_id": "user_123",
-    "ts": "{{timenow}}",
-  "alert_id": "{{strategy.order.id}}-{{timenow}}-{{strategy.order.action}}",
-  "bot_id": "1F3D1863",
-    "external_id": "exchange_order_id_123",
-    "symbol": "BTC/USDC:USDC",
-    "side": "buy",
-    "status": "filled",
-    "size": 0.001,
-    "price": 65000,
-    "pnl": null
+  "data": {
+    "success": true,
+    "trade": {
+      "id": "123456",
+      "user_id": "user_123",
+      "bot_id": "1F3D1863",
+      "external_id": "exchange_order_id_123",
+      "symbol": "BTC/USDC:USDC",
+      "side": "buy",
+      "status": "filled",
+      "size": 0.001,
+      "price": 65000,
+      "pnl": null
+    }
   }
 }
 ```
@@ -175,6 +175,14 @@ The API returns appropriate HTTP status codes along with error messages in the r
 }
 ```
 
+**Duplicate Alert (409):**
+```json
+{
+  "success": false,
+  "error": "Duplicate alert"
+}
+```
+
 **Market Error (400):**
 ```json
 {
@@ -188,26 +196,6 @@ The API returns appropriate HTTP status codes along with error messages in the r
 {
   "success": false,
   "error": "Failed to execute trade: hyperliquid {\"status\":\"ok\",\"response\":{\"type\":\"order\",\"data\":{\"statuses\":[{\"error\":\"Order has zero size.\"}]}}}"
-}
-```
-
-## Status API
-
-The Status API allows you to check if the server is in simulation mode.
-
-### Endpoint
-
-```
-GET /api/webhook/status
-```
-
-### Response Format
-
-```json
-{
-  "status": "ok",
-  "simulation_mode": false,
-  "server_time": "2023-03-05T08:55:53.008Z"
 }
 ```
 
@@ -261,7 +249,6 @@ This means that multiple trades executed within these time windows will use the 
 
 6. **Use Order Size Wisely**: Start with smaller order sizes (25% or 50%) when testing new strategies
 
-7. **Check Status Endpoint**: Verify if the server is in simulation mode before executing important trades
 
 
 

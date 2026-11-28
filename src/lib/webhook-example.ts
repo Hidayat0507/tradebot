@@ -11,6 +11,7 @@ export interface WebhookExampleInput {
   pair?: string
   secret?: string
   orderSizePct?: number
+  paper?: boolean
 }
 
 export const WEBHOOK_PATH = '/api/webhook'
@@ -21,7 +22,9 @@ export const WEBHOOK_FIELDS: { name: string; required: boolean; description: str
   { name: 'symbol', required: true, description: 'Must equal the bot pair exactly, e.g. BTC/USDT.' },
   { name: 'action', required: true, description: '"buy" or "sell". Use {{strategy.order.action}}.' },
   { name: 'ts', required: true, description: 'Alert time. Use {{timenow}}; alerts older than 60s are rejected.' },
-  { name: 'alert_id', required: true, description: 'Unique per alert; duplicates are ignored.' },
+  { name: 'alert_id', required: true, description: 'Unique per alert. Reuse the ID on retries. Duplicate alerts return HTTP 409.' },
+  { name: 'amount', required: false, description: 'Order quantity. Required for paper fills.' },
+  { name: 'price', required: false, description: 'Order price. Required for paper fills.' },
   { name: 'order_size', required: false, description: `Percent of balance (${ORDER_SIZE.min}–${ORDER_SIZE.max}). Defaults to the bot's order size.` },
 ]
 
@@ -37,7 +40,9 @@ export function buildAlertExample(i: WebhookExampleInput): Record<string, string
     action: '{{strategy.order.action}}',
     ts: '{{timenow}}',
     alert_id: '{{strategy.order.id}}-{{timenow}}',
-    ...(i.orderSizePct ? { order_size: i.orderSizePct } : {}),
+    ...(i.paper
+      ? { amount: '{{strategy.order.contracts}}', price: '{{strategy.order.price}}' }
+      : i.orderSizePct ? { order_size: i.orderSizePct } : {}),
   }
 }
 

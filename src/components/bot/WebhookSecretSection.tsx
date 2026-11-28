@@ -10,7 +10,7 @@ import { toast } from '@/components/ui/use-toast';
 import { secretDisplay } from '@/lib/webhook-secret-display';
 
 interface WebhookSecretSectionProps {
-  bot: { id: string; webhook_secret?: string | null };
+  bot: { id: string; has_webhook_secret: boolean };
   /** plaintext returned by the last regenerate in this session (shown once) */
   freshSecret: string | null;
   onSecretRegenerated: (secret: string) => void;
@@ -20,7 +20,7 @@ export function WebhookSecretSection({ bot, freshSecret, onSecretRegenerated }: 
   const [isRegenerating, setIsRegenerating] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [copied, setCopied] = useState(false);
-  const display = secretDisplay(bot.webhook_secret, freshSecret);
+  const display = secretDisplay(bot.has_webhook_secret, freshSecret);
 
   const regenerate = async () => {
     setConfirming(false);
@@ -62,7 +62,7 @@ export function WebhookSecretSection({ bot, freshSecret, onSecretRegenerated }: 
           <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3" data-testid="secret-fresh">
             <Label htmlFor="webhook-secret">Your new secret — copy it now</Label>
             <div className="flex gap-2">
-              <Input id="webhook-secret" value={display.value} readOnly className="font-mono" onFocus={(e) => e.currentTarget.select()} />
+              <Input id="webhook-secret" value={display.value} readOnly className="min-w-0 font-mono" onFocus={(e) => e.currentTarget.select()} />
               <Button onClick={copy} aria-label="Copy webhook secret">{copied ? 'Copied' : 'Copy'}</Button>
             </div>
             <p className="text-sm text-amber-200">

@@ -260,7 +260,7 @@ export default function AssetsPage() {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-950 p-4 md:p-8">
+      <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-950 p-4 md:p-8">
         <div className="max-w-7xl mx-auto space-y-6">
           <div className="flex justify-between items-center">
             <div>
@@ -275,13 +275,13 @@ export default function AssetsPage() {
           </div>
           <Skeleton className="h-64" />
         </div>
-      </main>
+      </div>
     );
   }
 
   if (error) {
     return (
-      <main className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-950 p-4 md:p-8">
+      <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-950 p-4 md:p-8">
         <div className="max-w-7xl mx-auto">
           <Card>
             <CardContent className="pt-6">
@@ -296,22 +296,22 @@ export default function AssetsPage() {
             </CardContent>
           </Card>
         </div>
-      </main>
+      </div>
     );
   }
 
   if (bots.length === 0) {
     return (
-      <main className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-950 p-4 md:p-8">
+      <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-950 p-4 md:p-8">
         <div className="max-w-7xl mx-auto">
           <EmptyState title="Create your first bot" description="Connect your exchange to start tracking your balances and portfolio here." createBot />
         </div>
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-950 p-4 md:p-8">
+    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-950 p-4 md:p-8">
       <div className="max-w-7xl mx-auto space-y-6">
         {/* Header */}
         <div className="flex justify-between items-center">
@@ -401,6 +401,7 @@ export default function AssetsPage() {
               <div className="relative flex-1">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
                 <Input
+                  aria-label="Search bots by name or pair"
                   placeholder="Search bots by name or pair..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -408,7 +409,7 @@ export default function AssetsPage() {
                 />
               </div>
               <Select value={filterExchange} onValueChange={setFilterExchange}>
-                <SelectTrigger className="w-full sm:w-[200px]">
+                <SelectTrigger aria-label="Filter bots by exchange" className="w-full sm:w-[200px]">
                   <SelectValue placeholder="Filter by exchange" />
                 </SelectTrigger>
                 <SelectContent>
@@ -519,6 +520,6 @@ export default function AssetsPage() {
           </CardContent>
         </Card>
       </div>
-    </main>
+    </div>
   );
 } 

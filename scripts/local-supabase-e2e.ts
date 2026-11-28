@@ -6,6 +6,8 @@ import { once } from 'node:events'
 import { mkdtempSync, openSync, closeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { localEnv, localKeys, migrateLocal, root, startLocal, testLocalDb } from './local-supabase'
@@ -13,6 +15,19 @@ import { localEnv, localKeys, migrateLocal, root, startLocal, testLocalDb } from
 const base = 'http://127.0.0.1:3100'
 const pine = 'strategy("Local e2e")\nfast = ta.sma(close, 5)\nslow = ta.sma(close, 20)\nif ta.crossover(fast, slow)\n    strategy.entry("L", strategy.long)\nif ta.crossunder(fast, slow)\n    strategy.close("L")'
 let checks = 0
+let regressionsFailed = 0
+async function regression(label: string, test: () => Promise<boolean>) {
+  try {
+    if (await test()) {
+      check(true, label)
+      return
+    }
+  } catch {
+    // Browser and HTTP errors can contain fixture values. Report only the check name.
+  }
+  regressionsFailed++
+  console.error(`not ok - ${label}`)
+}
 function check(value: unknown, label: string): asserts value {
   assert.ok(value, label)
   console.log(`ok ${++checks} - ${label}`)
@@ -41,7 +56,7 @@ async function main() {
     cwd: root, detached: true, stdio: ['ignore', log, log],
     env: {
       ...localEnv, NODE_ENV: 'development', NEXT_TELEMETRY_DISABLED: '1',
-      NODE_OPTIONS: `--experimental-websocket --require=${resolve(root, 'scripts/local-e2e-network-guard.cjs')}`,
+      NODE_OPTIONS: `--max-old-space-size=2048 --experimental-websocket --require=${resolve(root, 'scripts/local-e2e-network-guard.cjs')}`,
       TRADING_MODE: 'paper', PINE_AI_CONVERTER: 'off', ADMIN_EMAILS: '',
       NEXT_PUBLIC_SUPABASE_URL: keys.url, NEXT_PUBLIC_SUPABASE_ANON_KEY: keys.anon,
       SUPABASE_SERVICE_ROLE_KEY: keys.service, ENCRYPTION_KEY: randomBytes(32).toString('base64'),
@@ -52,10 +67,10 @@ async function main() {
   app.on('error', () => { console.error('Local app could not start') })
   const exited = once(app, 'exit')
 
-  const request = async (path: string, cookie = '', method = 'GET', body?: unknown) => {
+  const request = async (path: string, cookie = '', method = 'GET', body?: unknown, raw = false) => {
     const response = await fetch(`${base}${path}`, {
       method, headers: { 'Content-Type': 'application/json', Cookie: cookie },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: raw ? String(body) : JSON.stringify(body) }),
       redirect: 'manual', signal: AbortSignal.timeout(120_000),
     })
     const data = response.status === 204 ? null : await response.json().catch(() => null)
@@ -82,7 +97,7 @@ async function main() {
     assert.ok(signin.data.session)
     await client.auth.setSession(signin.data.session)
     check((await browser.auth.getUser()).data.user?.id === id, 'Auth verifies signed-in user')
-    return { id, client, cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; '), token: signin.data.session.access_token }
+    return { id, client, email, password, cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; '), token: signin.data.session.access_token }
   }
 
   try {
@@ -103,15 +118,23 @@ async function main() {
     const createBot = async (cookie: string, name: string) => {
       const response = await request('/api/bots', cookie, 'POST', {
         name, exchange: 'hyperliquid', pair: 'ETH/USDC:USDC', max_position_size: 0.01,
-        enabled: true, api_key: 'local-dummy-key', api_secret: 'local-dummy-secret',
+        enabled: true, api_key: 'local-dummy-key', api_secret: 'local-dummy-secret', password: 'local-dummy-passphrase',
       })
       check(response.status === 201, 'bot created through authenticated API')
-      return response.data.data as { id: string; webhook_secret: string }
+      return response.data.data as { id: string; webhook_secret: string; api_secret?: string; password?: string }
     }
     const botA = await createBot(a.cookie, 'Local A')
     const botB = await createBot(b.cookie, 'Local B')
     for (const bot of [botA, botB]) {
       assert.equal((await admin.from('bots').update({ mode: 'paper' }).eq('id', bot.id)).error, null)
+    }
+    // Run browser navigation before the HTTP regressions consume the local IP budget.
+    if (process.env.TRADEBOT_PLAYWRIGHT_MODULE) {
+      const require = createRequire(import.meta.url)
+      const { chromium } = require(process.env.TRADEBOT_PLAYWRIGHT_MODULE)
+      const spec = pathToFileURL(resolve(root, 'scripts/local-supabase-browser.mjs')).href
+      const { testBrowser } = await import(spec)
+      await testBrowser({ chromium, base, email: b.email, password: b.password, botId: botB.id, regression })
     }
     const stored = await admin.from('bots').select('api_secret, webhook_secret').eq('id', botA.id).single()
     check(stored.data?.api_secret.startsWith('v1:') && stored.data?.webhook_secret.startsWith('sha256:'), 'credentials encrypted and webhook secret hashed at rest')
@@ -121,6 +144,62 @@ async function main() {
     check((await request(`/api/bots/${botB.id}`, a.cookie, 'DELETE')).status === 404, 'cross-owner bot API delete rejected')
     check((await request(`/api/bots/${botA.id}`, a.cookie, 'PUT', { name: 'Renamed', user_id: b.id })).status === 200, 'owner can update editable fields')
     check((await admin.from('bots').select('user_id').eq('id', botA.id).single()).data?.user_id === a.id, 'API ignores forged ownership changes')
+
+    const botPath = `/api/bots/${botA.id}`
+    const malformedRequests = [
+      ['/api/webhook', '', 'POST'],
+      ['/api/bots', a.cookie, 'POST'],
+      [botPath, a.cookie, 'PUT'],
+    ]
+    for (const [path, cookie, method] of malformedRequests) {
+      await regression(`B1 ${method} ${path === botPath ? '/api/bots/:id' : path} rejects malformed and empty JSON`, async () => {
+        const results = await Promise.all(['{bad', '', 'text alert'].map(raw => request(path, cookie, method, raw, true)))
+        return results.every(result => result.status === 400 && result.data?.error === 'Invalid JSON body')
+      })
+    }
+    const lacksCredentials = (record: object) => !['api_key', 'api_secret', 'password', 'webhook_secret'].some(field => field in record)
+    await regression('B2 bot create only returns the one-time webhook secret', async () => {
+      const { webhook_secret, ...record } = botA
+      return /^[a-f0-9]{64}$/.test(webhook_secret) && lacksCredentials(record)
+    })
+    await regression('B2 bot list, detail and update omit credential fields', async () => {
+      const list = await request('/api/bots', a.cookie)
+      const detail = await request(botPath, a.cookie)
+      const updated = await request(botPath, a.cookie, 'PUT', { name: 'Renamed' })
+      return [list, detail, updated].every(result => result.status === 200)
+        && detail.data.data.has_webhook_secret === true
+        && list.data.data.length === 1 && [list.data.data[0], detail.data.data, updated.data.data].every(lacksCredentials)
+    })
+    await regression('B6 bot create and update reject invalid names, pairs and stop-loss values', async () => {
+      const create = { name: 'Candidate', exchange: 'hyperliquid', pair: 'ETH/USDC:USDC' }
+      for (const fields of [{ stoploss_percentage: 150 }, { stoploss_percentage: -5 }, { name: 'x'.repeat(5000) }]) {
+        if ((await request('/api/bots', b.cookie, 'POST', { ...create, ...fields })).status !== 400) return false
+      }
+      for (const fields of [{ stoploss_percentage: 999 }, { stoploss_percentage: 0.09 },
+        { stoploss_percentage: '5' }, { name: '  ' }, { pair: '' }]) {
+        if ((await request(botPath, a.cookie, 'PUT', fields)).status !== 400) return false
+      }
+      return (await request(botPath, a.cookie, 'PUT', { stoploss_percentage: 50 })).status === 200
+        && (await request(botPath, a.cookie, 'PUT', { stoploss_percentage: null })).status === 200
+    })
+    for (const [path, method] of [
+      ['/api/admin/stats', 'GET'], ['/api/admin/users', 'GET'], [`/api/admin/users/${b.id}`, 'PATCH'],
+      [`/api/admin/users/${b.id}/subscription`, 'DELETE'],
+    ]) {
+      await regression(`B7 admin ${method} ${path.replace(b.id, ':id')} returns 401 and 403`, async () => {
+        const anonymous = await request(path, '', method, method === 'PATCH' ? {} : undefined)
+        const denied = await request(path, a.cookie, method, method === 'PATCH' ? {} : undefined)
+        return anonymous.status === 401 && denied.status === 403
+      })
+    }
+    await regression('B8 owner toggles with the SSR session and non-owners cannot toggle', async () => {
+      const toggle = `${botPath}/toggle`
+      if ((await request(toggle, '', 'POST')).status !== 401 || (await request(toggle, b.cookie, 'POST')).status !== 404) return false
+      if ((await request(toggle, a.cookie, 'POST')).status !== 200) return false
+      const paused = await admin.from('bots').select('enabled').eq('id', botA.id).single()
+      if (paused.data?.enabled !== false || (await request(toggle, a.cookie, 'POST')).status !== 200) return false
+      return (await admin.from('bots').select('enabled').eq('id', botA.id).single()).data?.enabled === true
+    })
 
     const preview = await request('/api/strategy/preview', a.cookie, 'POST', { pine, candles: 'sample' })
     check(preview.status === 200 && preview.data.ok, 'Pine preview backtests sample candles without exchange access')
@@ -180,6 +259,7 @@ async function main() {
     check((await admin.from('trades').select('id').eq('bot_id', botA.id)).data?.length === 0, 'bot deletion cascades to paper fills')
     assert.equal((await a.client.auth.signOut()).error, null)
     check((await a.client.auth.getSession()).data.session === null, 'sign-out clears local auth session')
+    if (regressionsFailed) throw new Error(`${regressionsFailed} regression checks failed; ${checks} checks passed`)
     console.log(`PASS: ${checks} local e2e checks plus pgTAP owner/RLS suite; no external connections allowed.`)
   } finally {
     for (const id of users) {

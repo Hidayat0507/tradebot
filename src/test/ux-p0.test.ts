@@ -10,10 +10,10 @@ const src = (p: string) => readFileSync(path.resolve(__dirname, '../..', p), 'ut
 
 describe('#1 webhook secret display', () => {
   it('never shows the stored hash; fresh plaintext shown once', () => {
-    expect(secretDisplay('sha256:abc', null)).toEqual({ kind: 'hidden' })
-    expect(secretDisplay('', null)).toEqual({ kind: 'missing' })
-    expect(secretDisplay('sha256:abc', 'plain123')).toEqual({ kind: 'fresh', value: 'plain123' })
-    expect(secretDisplay('sha256:abc', 'sha256:abc')).toEqual({ kind: 'hidden' })
+    expect(secretDisplay(true, null)).toEqual({ kind: 'hidden' })
+    expect(secretDisplay(false, null)).toEqual({ kind: 'missing' })
+    expect(secretDisplay(true, 'plain123')).toEqual({ kind: 'fresh', value: 'plain123' })
+    expect(secretDisplay(true, 'sha256:abc')).toEqual({ kind: 'hidden' })
     expect(secretForExample({ kind: 'hidden' })).toBe('YOUR_WEBHOOK_SECRET')
   })
   it('UI never renders bot.webhook_secret and bot pages do not select credentials', () => {
@@ -88,5 +88,19 @@ describe('#4 dashboard PnL split', () => {
     expect(d).toMatch(/<ActivePositions trades=\{split\.liveTrades\} loading=\{isLoadingTrades\} error=\{tradesError\} onRetry=\{fetchTrades\} \/>/)
     expect(d).toMatch(/<TradingInsights trades=\{split\.liveTrades\} \/>/)
     expect(d).not.toMatch(/24h Profit\/Loss/)
+  })
+})
+
+describe('B14 webhook and local setup documentation', () => {
+  it('documents the real webhook response envelope and duplicate status', () => {
+    const docs = src('docs/API.md')
+    expect(docs).not.toContain('/api/webhook/status')
+    const success = JSON.parse(docs.split('#### Successful Response')[1].split('```json')[1].split('```')[0])
+    expect(success).toMatchObject({ success: true, data: { success: true, trade: {} } })
+    expect(WEBHOOK_FIELDS.find(field => field.name === 'alert_id')?.description).toContain('409')
+  })
+
+  it('points to the pgTAP run for the current check count', () => {
+    expect(src('docs/LOCAL-SUPABASE.md')).not.toMatch(/\d+ pgTAP RLS checks/)
   })
 })

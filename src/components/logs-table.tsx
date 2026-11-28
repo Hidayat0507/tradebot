@@ -61,6 +61,7 @@ export default function LogsTable({ logs, isLoading, onRefresh, error }: LogsTab
         <div className="relative flex-1">
           <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
+            aria-label="Search logs"
             placeholder="Search logs..."
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -72,7 +73,7 @@ export default function LogsTable({ logs, isLoading, onRefresh, error }: LogsTab
           value={typeFilter}
           onValueChange={setTypeFilter}
         >
-          <SelectTrigger className="w-full sm:w-[180px]">
+          <SelectTrigger aria-label="Filter logs by type" className="w-full sm:w-[180px]">
             <SelectValue>
               {typeFilter === 'all' ? 'All Types' : typeFilter.charAt(0).toUpperCase() + typeFilter.slice(1)}
             </SelectValue>
