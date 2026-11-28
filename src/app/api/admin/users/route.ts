@@ -62,6 +62,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ users: usersData })
   } catch (error: any) {
+    if (error instanceof ApiError) return NextResponse.json({ error: error.message }, { status: error.statusCode })
     console.error('Admin users fetch error:', error)
     return NextResponse.json(
       { error: error.message || 'Failed to fetch users' },

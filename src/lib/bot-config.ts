@@ -1,3 +1,6 @@
+export const BOT_NAME_MAX_LENGTH = 100
+export const STOP_LOSS = { min: 0.1, max: 50 } as const
+
 /**
  * Single meaning for `bots.max_position_size` everywhere in the UI and API:
  * the DEFAULT ORDER SIZE as a PERCENT OF AVAILABLE BALANCE (quote currency for buys,

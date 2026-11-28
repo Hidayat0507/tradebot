@@ -2,10 +2,13 @@ import { NextRequest } from 'next/server'
 import { createServiceClient } from '@/utils/supabase/server'
 import { encrypt } from '@/utils/encryption';
 import { randomBytes, createHash } from 'crypto';
+import type { BotFormData } from '@/lib/validations/bot'
 import type { Database } from '@/lib/database/schema'
 import {
   getAuthenticatedUser,
   validateBotData,
+  parseJsonObject,
+  BOT_RESPONSE_FIELDS,
   handleApiError,
   successResponse,
   ApiError
@@ -21,7 +24,7 @@ export async function GET(request: NextRequest) {
 
     const { data: bots, error } = await supabase
       .from('bots')
-      .select('*')
+      .select(BOT_RESPONSE_FIELDS)
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
 
@@ -40,7 +43,9 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const { user, supabase } = await getAuthenticatedUser(request);
-    const payload = await request.json()
+    const body = await parseJsonObject(request)
+    validateBotData(body);
+    const payload = body as BotFormData;
 
     try {
       const { limit } = await resolveBotLimit(supabase, user)
@@ -68,8 +73,6 @@ export async function POST(request: NextRequest) {
       logger.error('Failed to evaluate bot limit before creation', err, { userId: user.id })
       throw new ApiError('Unable to verify bot limit', 500)
     }
-
-    validateBotData(payload);
 
     // Generate webhook secret (plaintext shown only in UI after creation) and hash for storage
     const webhookSecret = randomBytes(32).toString('hex')
@@ -109,7 +112,7 @@ export async function POST(request: NextRequest) {
     const { data: bot, error } = await createServiceClient()
       .from('bots')
       .insert(botDataWithPassword)
-      .select()
+      .select(BOT_RESPONSE_FIELDS)
       .single()
 
     if (error) {

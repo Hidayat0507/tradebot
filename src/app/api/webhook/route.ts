@@ -5,6 +5,7 @@ export const runtime = 'nodejs';
 import { ApiError } from '@/app/api/_middleware/api-handler';
 import { 
   handleApiError,
+  parseJsonObject,
   successResponse
 } from '@/app/api/_middleware/api-handler';
 import { 
@@ -18,7 +19,7 @@ export async function POST(request: NextRequest) {
   try {
     if (!await rateLimiter.consume(`webhook:ip:${requestIp(request)}`, 60, 60000)) return rateLimitResponse();
     // Parse and validate the alert (avoid logging raw payload)
-    const data = await request.json();
+    const data = await parseJsonObject(request);
     const alert = validateWebhookAlert(data);
 
 
@@ -63,7 +64,7 @@ export async function POST(request: NextRequest) {
 
     // Verify webhook secret
     // Verify webhook secret (supports hashed-at-rest with 'sha256:' prefix)
-    const provided = String((data as any).secret || '');
+    const provided = String(data.secret || '');
     const stored = String(bot.webhook_secret || '');
     let validSecret = false;
     try {

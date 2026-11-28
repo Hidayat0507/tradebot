@@ -49,6 +49,7 @@ export async function GET(request: NextRequest) {
       },
     })
   } catch (error: any) {
+    if (error instanceof ApiError) return NextResponse.json({ error: error.message }, { status: error.statusCode })
     console.error('Admin stats fetch error:', error)
     return NextResponse.json(
       { error: error.message || 'Failed to fetch stats' },

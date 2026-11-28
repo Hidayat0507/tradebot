@@ -1,45 +1,26 @@
-import { NextResponse } from 'next/server'
-import { createServerComponentClient } from '@supabase/auth-helpers-nextjs'
-import { cookies } from 'next/headers'
-import { toggleBot } from '@/lib/database/operations'
+import { NextRequest, NextResponse } from 'next/server'
+import { ApiError, getBotWithOwnership, handleApiError } from '@/app/api/_middleware/api-handler'
 
 export async function POST(
-  request: Request,
+  request: NextRequest,
   props: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await props.params;
-    const supabase = createServerComponentClient({ cookies })
-    const { data: { session } } = await supabase.auth.getSession()
-
-    if (!session) {
-      return NextResponse.json(
-        { error: 'Unauthorized' },
-        { status: 401 }
-      )
-    }
-
-    const { data: bot } = await supabase
+    const { id } = await props.params
+    const { bot, user, supabase } = await getBotWithOwnership(request, id, 'enabled')
+    const { data, error } = await supabase
       .from('bots')
-      .select('enabled')
+      .update({ enabled: !bot.enabled })
       .eq('id', id)
-      .single()
+      .eq('user_id', user.id)
+      .eq('enabled', bot.enabled)
+      .select('id')
+      .maybeSingle()
 
-    if (!bot) {
-      return NextResponse.json(
-        { error: 'Bot not found' },
-        { status: 404 }
-      )
-    }
-
-    await toggleBot(id, !bot.enabled)
-
+    if (error) throw new ApiError('Failed to toggle bot', 500)
+    if (!data) throw new ApiError('Bot status changed; refresh and try again', 409)
     return NextResponse.json({ success: true })
   } catch (error) {
-    console.error('Failed to toggle bot:', error)
-    return NextResponse.json(
-      { error: 'Failed to toggle bot' },
-      { status: 500 }
-    )
+    return handleApiError(error)
   }
 }
