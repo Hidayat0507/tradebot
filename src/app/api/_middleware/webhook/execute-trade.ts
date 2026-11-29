@@ -24,9 +24,6 @@ export function isPaperMode(bot: BotData): boolean {
 }
 
 export function validateOrderSafety(alert: TradingViewSignal, bot: BotData): void {
-  if (!bot.pair || alert.symbol !== bot.pair) {
-    throw new ApiError('Alert symbol must match the configured bot pair', 400);
-  }
   if (bot.max_position_size !== undefined &&
     (!Number.isFinite(bot.max_position_size) || bot.max_position_size <= 0)) {
     throw new ApiError('Invalid maximum position size in base currency', 400);

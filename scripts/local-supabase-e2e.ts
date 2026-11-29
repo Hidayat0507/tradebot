@@ -288,6 +288,14 @@ async function main() {
       return Boolean(data?.details && typeof data.details === 'object' && 'requestedQuantity' in data.details
         && data.details.requestedQuantity === 50 && 'filledQuantity' in data.details && data.details.filledQuantity === 0.25)
     })
+    await regression('B9 paper ETH bot rejects and logs a DOGE alert, and canonicalizes equivalent symbols', async () => {
+      const rejected = await alertWith({ symbol: 'DOGE/USDC:USDC' })
+      const matched = await alertWith({ symbol: 'HYPERLIQUID:ETHUSDC.P' })
+      const { data } = await a.client.from('logs').select('id').eq('bot_id', botA.id)
+        .eq('details->>reason', 'symbol_mismatch').single()
+      return rejected.status === 400 && rejected.data.error === 'Alert symbol must match the configured bot pair'
+        && matched.status === 200 && matched.data.data.trade.symbol === payload.symbol && Boolean(data)
+    })
     await assertOwnRows(a.client, 'trades', a.id)
     check((await b.client.from('trades').select('id').eq('bot_id', botA.id)).data?.length === 0, 'other user cannot read paper fills')
     for (const user of [a, b]) {
@@ -299,7 +307,7 @@ async function main() {
     await a.client.from('user_subscriptions').update({ plan: 'pro' }).eq('user_id', a.id)
     check((await admin.from('user_subscriptions').select('plan').eq('user_id', a.id).single()).data?.plan === 'free', 'subscription plan cannot be elevated by client')
     const dashboard = await request('/api/strategy/dashboard', a.cookie)
-    check(dashboard.status === 200 && dashboard.data.data.strategies.length === 1 && dashboard.data.data.trades.length === 8, 'strategy dashboard returns owner strategy and paper fills')
+    check(dashboard.status === 200 && dashboard.data.data.strategies.length === 1 && dashboard.data.data.trades.length === 9, 'strategy dashboard returns owner strategy and paper fills')
     check((await request('/api/cron/paper-strategies')).status === 401, 'scheduler rejects missing cron authorization')
     check((await request(strategyPath, a.cookie, 'DELETE')).status === 200, 'owner can delete strategy')
     check((await request(`/api/bots/${botA.id}`, a.cookie, 'DELETE')).status === 204, 'owner can delete bot')

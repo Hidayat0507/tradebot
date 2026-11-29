@@ -27,7 +27,7 @@ describe('testnet public market isolation', () => {
   it('enables sandbox before fetching fresh markets and ticker, bypassing shared mainnet caches', async () => {
     await processWebhookAlert(
       { symbol: 'ETH/USDC:USDC' } as never,
-      { pair: 'ETH/USDC:USDC', mode: 'testnet' } as never, {} as never,
+      { pair: 'ETH/USDC:USDC', exchange: 'hyperliquid', mode: 'testnet' } as never, {} as never,
     )
     expect(mocks.validate).not.toHaveBeenCalled()
     expect(mocks.sandbox.mock.invocationCallOrder[0]).toBeLessThan(mocks.markets.mock.invocationCallOrder[0])
@@ -37,7 +37,7 @@ describe('testnet public market isolation', () => {
   it('rejects a market absent from the sandbox before execution', async () => {
     mocks.markets.mockResolvedValue([])
     await expect(processWebhookAlert({ symbol: 'ETH/USDC:USDC' } as never,
-      { pair: 'ETH/USDC:USDC', mode: 'testnet' } as never, {} as never)).rejects.toThrow('Invalid market')
+      { pair: 'ETH/USDC:USDC', exchange: 'hyperliquid', mode: 'testnet' } as never, {} as never)).rejects.toThrow('Invalid market')
     expect(mocks.ticker).not.toHaveBeenCalled()
     expect(mocks.execute).not.toHaveBeenCalled()
   })

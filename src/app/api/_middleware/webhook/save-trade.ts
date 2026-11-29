@@ -16,13 +16,14 @@ export async function saveTrade(
   order: OrderResult,
   alert: TradingViewSignal,
   price: number,
-  calculatedAmount?: number  // Add calculated amount as backup
+  calculatedAmount?: number,
+  paperSymbols = [alert.symbol.trim().toUpperCase()]
 ) {
   if (order.paper === true) {
     const { data, error } = await supabase.rpc('record_paper_fill', {
       p_bot_id: botId, p_user_id: userId, p_external_id: order.id, p_symbol: alert.symbol,
       p_side: alert.action.toLowerCase(), p_size: order.filled ?? order.amount ?? calculatedAmount ?? 0,
-      p_price: order.price || order.average || price, p_symbols: [alert.symbol.trim().toUpperCase()],
+      p_price: order.price || order.average || price, p_symbols: paperSymbols,
     });
     if (error) throw new ApiError('Failed to save paper fill', 500);
     if (!data?.length) throw new WebhookRejection('No paper position to sell', 400, 'no_paper_position');

@@ -48,6 +48,11 @@ describe('B4 webhook activity', () => {
     expect(mocks.log.mock.lastCall?.[0]).toMatchObject({ details: { reason: 'invalid_secret' } })
     expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('private-fixture')
   })
+  it('records symbol_mismatch before any paper fill', async () => {
+    expect((await post({ symbol: 'DOGE/USDT' })).status).toBe(400)
+    expect(mocks.log.mock.lastCall?.[0]).toMatchObject({ details: { reason: 'symbol_mismatch' } })
+    expect(mocks.fill).not.toHaveBeenCalled()
+  })
   it('records order failed on a persistence error, without the underlying error text', async () => {
     mocks.fill.mockResolvedValue({ data: null, error: { message: 'private-fixture' } })
     expect((await post()).status).toBe(500)

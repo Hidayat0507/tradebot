@@ -14,7 +14,7 @@ import { executeTrade, isPaperMode, signalClientOrderId } from '@/app/api/_middl
 import type { ExchangeClient } from '@/types/exchange'
 
 const bot = { id: 'bot1', exchange: 'bitget', api_key: 'fake', api_secret: 'fake',
-  user_id: 'user1', webhook_secret: 'test-secret', name: 'test', enabled: true }
+  user_id: 'user1', webhook_secret: 'test-secret', name: 'test', enabled: true, pair: 'BTC/USDT' }
 const payload = () => ({ bot_id: bot.id, secret: 'test-secret', symbol: 'BTC/USDT',
   action: 'buy', ts: new Date().toISOString(), alert_id: 'event1', amount: 0.01, price: 50000 })
 const post = (body: unknown) => POST(new NextRequest('http://localhost/api/webhook', {
