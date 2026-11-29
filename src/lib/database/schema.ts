@@ -308,6 +308,13 @@ export interface Database {
       [_ in never]: never
     }
     Functions: {
+      record_paper_fill: {
+        Args: {
+          p_bot_id: string; p_user_id: string; p_external_id: string; p_symbol: string;
+          p_side: string; p_size: number; p_price: number; p_symbols: string[]
+        }
+        Returns: Database['public']['Tables']['trades']['Row'][]
+      }
       claim_strategy_order: {
         Args: { p_bot_id: string; p_alert_id: string; p_ts: string }
         Returns: string

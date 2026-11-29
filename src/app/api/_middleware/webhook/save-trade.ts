@@ -9,7 +9,7 @@ import type { Database } from '@/lib/database/schema';
  * Save trade to database
  */
 export async function saveTrade(
-  supabase: SupabaseClient<any>,
+  supabase: SupabaseClient<Database>,
   userId: string,
   botId: string,
   order: OrderResult,
@@ -17,6 +17,17 @@ export async function saveTrade(
   price: number,
   calculatedAmount?: number  // Add calculated amount as backup
 ) {
+  if (order.paper === true) {
+    const { data, error } = await supabase.rpc('record_paper_fill', {
+      p_bot_id: botId, p_user_id: userId, p_external_id: order.id, p_symbol: alert.symbol,
+      p_side: alert.action.toLowerCase(), p_size: order.filled ?? order.amount ?? calculatedAmount ?? 0,
+      p_price: order.price || order.average || price, p_symbols: [alert.symbol.trim().toUpperCase()],
+    });
+    if (error) throw new ApiError('Failed to save paper fill', 500);
+    if (!data?.length) throw new ApiError('No paper position to sell', 400);
+    return data[0];
+  }
+
   type TradeSummary = Pick<Database['public']['Tables']['trades']['Row'], 'price' | 'size'>
   let pnl = null;
   // If this is a sell order, calculate PnL from the most recent buy trade

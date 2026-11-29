@@ -105,7 +105,12 @@ export async function POST(request: NextRequest) {
     // max_position_size is an absolute base-currency cap, not a percentage.
     const trade = await processWebhookAlert(alert, bot, serviceClient);
 
-    return successResponse({ success: true, trade });
+    const requestedQuantity = alert.amount;
+    const paperFill = trade.external_id.startsWith('paper-') && alert.action === 'sell'
+      && requestedQuantity !== undefined && trade.size < requestedQuantity
+      ? { requestedQuantity, filledQuantity: trade.size, clamped: true }
+      : undefined;
+    return successResponse({ success: true, trade, paperFill });
   } catch (error) {
     logger.error('Failed to process webhook', normalizeError(error));
     return handleApiError(error);

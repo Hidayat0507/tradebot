@@ -145,3 +145,36 @@ describe('bot_strategies RLS as real roles', () => {
     expect(await rows(`select 1 from public.bot_strategies where bot_id = '${BOT_B}'`)).toEqual([])
   })
 })
+
+describe('B3 atomic paper fills', () => {
+  const bot = '10000000-0000-0000-0000-000000000003'
+  const fill = (id: string, side: 'buy' | 'sell', size: number, price: number) =>
+    rows(`select size::float8, pnl::float8 from public.record_paper_fill(
+      '${bot}', '${A}', 'paper-${id}', 'ETH/USDC:USDC', '${side}', ${size}, ${price}, array['ETH/USDC:USDC'])`)
+
+  it('clamps 50 ETH to 0.25 ETH at the QA prices and rejects subsequent sells', async () => {
+    await db.exec(`insert into public.bots (id, user_id, name, exchange, pair, max_position_size)
+      values ('${bot}', '${A}', 'paper', 'hyperliquid', 'ETH/USDC:USDC', 1)`)
+    await as('service_role', null, async () => {
+      await fill('qa-buy', 'buy', 0.25, 2000)
+      expect(await fill('qa-sell', 'sell', 50, 2500)).toEqual([{ size: 0.25, pnl: 125 }])
+      expect(await fill('qa-repeat', 'sell', 1, 2500)).toEqual([])
+      expect(await rows(`select external_id from public.trades where bot_id = '${bot}' order by created_at`))
+        .toEqual([{ external_id: 'paper-qa-buy' }, { external_id: 'paper-qa-sell' }])
+    })
+  })
+
+  it('uses FIFO across a partial sale and an exact sell of the remainder, ignoring old oversells and other fills', async () => {
+    await db.exec(`insert into public.trades (bot_id, user_id, external_id, symbol, side, status, size, price)
+      values ('${bot}', '${A}', 'paper-legacy', 'ETH/USDC:USDC', 'sell', 'filled', 50, 2500),
+      ('${bot}', '${A}', 'real-order', 'ETH/USDC:USDC', 'buy', 'filled', 1, 100),
+      ('${bot}', '${A}', 'paper-doge', 'DOGE/USDC:USDC', 'buy', 'filled', 1, 100)`)
+    await as('service_role', null, async () => {
+      await fill('lot-one', 'buy', 0.2, 2000)
+      await fill('lot-two', 'buy', 0.3, 2400)
+      expect(await fill('partial', 'sell', 0.3, 2500)).toEqual([{ size: 0.3, pnl: 110 }])
+      expect(await fill('exact', 'sell', 0.2, 2600)).toEqual([{ size: 0.2, pnl: 40 }])
+      expect(await fill('flat', 'sell', 1, 2500)).toEqual([])
+    })
+  })
+})

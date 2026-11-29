@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
-  selectBot: vi.fn(), from: vi.fn(), insertSignal: vi.fn(), insertTrade: vi.fn(), constructor: vi.fn(),
+  selectBot: vi.fn(), from: vi.fn(), insertSignal: vi.fn(), recordPaperFill: vi.fn(), constructor: vi.fn(),
   createOrder: vi.fn(), fetchBalance: vi.fn(),
 }))
 vi.mock('ccxt', () => ({ bitget: mocks.constructor, hyperliquid: mocks.constructor }))
 vi.mock('@/utils/supabase/server', () => ({
-  createServiceClient: () => ({ from: mocks.from }), createClient: vi.fn(),
+  createServiceClient: () => ({ from: mocks.from, rpc: mocks.recordPaperFill }), createClient: vi.fn(),
 }))
 import { POST } from '@/app/api/webhook/route'
 import { executeTrade, isPaperMode, signalClientOrderId } from '@/app/api/_middleware/webhook/execute-trade'
@@ -34,11 +34,12 @@ beforeEach(() => {
   vi.stubEnv('WEBHOOK_REPLAY_WINDOW_SECONDS', '60')
   mocks.selectBot.mockImplementation(() => ({ eq: () => ({ single: async () => ({ data: bot, error: null }) }) }))
   mocks.insertSignal.mockResolvedValue({ error: null })
-  mocks.insertTrade.mockImplementation((trade) => ({ select: () => ({ single: async () => ({ data: { id: 'trade1', ...trade }, error: null }) }) }))
+  mocks.recordPaperFill.mockImplementation(async (_function, fill) => ({
+    data: [{ id: 'trade1', external_id: fill.p_external_id, size: fill.p_size }], error: null,
+  }))
   mocks.from.mockImplementation((table: string) => {
     if (table === 'bots') return { select: mocks.selectBot }
     if (table === 'signals') return { insert: mocks.insertSignal }
-    if (table === 'trades') return { insert: mocks.insertTrade }
     throw new Error(`Unexpected table ${table}`)
   })
 })
@@ -50,7 +51,7 @@ describe('webhook money path in paper mode', () => {
     const response = await post(payload())
     expect(response.status).toBe(200)
     expect((await response.json()).data.trade.external_id).toMatch(/^paper-/)
-    expect(mocks.insertSignal.mock.invocationCallOrder[0]).toBeLessThan(mocks.insertTrade.mock.invocationCallOrder[0])
+    expect(mocks.insertSignal.mock.invocationCallOrder[0]).toBeLessThan(mocks.recordPaperFill.mock.invocationCallOrder[0])
     expect(mocks.constructor).not.toHaveBeenCalled()
     expect(mocks.createOrder).not.toHaveBeenCalled()
   })
@@ -71,13 +72,13 @@ describe('webhook money path in paper mode', () => {
   it('returns 409 for a duplicate without trading', async () => {
     mocks.insertSignal.mockResolvedValue({ error: { code: '23505' } })
     expect((await post(payload())).status).toBe(409)
-    expect(mocks.insertTrade).not.toHaveBeenCalled()
+    expect(mocks.recordPaperFill).not.toHaveBeenCalled()
     expect(mocks.constructor).not.toHaveBeenCalled()
   })
   it('fails closed when claiming fails', async () => {
     mocks.insertSignal.mockResolvedValue({ error: { code: '42501' } })
     expect((await post(payload())).status).toBe(500)
-    expect(mocks.insertTrade).not.toHaveBeenCalled()
+    expect(mocks.recordPaperFill).not.toHaveBeenCalled()
   })
   it('rejects a bad secret before claiming', async () => {
     expect((await post({ ...payload(), secret: 'wrong' })).status).toBe(401)
@@ -114,7 +115,7 @@ describe('webhook money path in paper mode', () => {
     ['invalid price', { price: 'invalid' }],
   ])('returns 400 for paper alerts with %s', async (_label, changes) => {
     expect((await post({ ...payload(), ...changes })).status).toBe(400)
-    expect(mocks.insertTrade).not.toHaveBeenCalled()
+    expect(mocks.recordPaperFill).not.toHaveBeenCalled()
     expect(mocks.constructor).not.toHaveBeenCalled()
     expect(mocks.createOrder).not.toHaveBeenCalled()
   })

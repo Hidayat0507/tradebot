@@ -241,6 +241,33 @@ async function main() {
     check((await request('/api/webhook', '', 'POST', payload)).status === 409, 'durable replay claim rejects duplicate webhook')
     const sell = await request('/api/webhook', '', 'POST', { ...payload, action: 'sell', price: 3100, alert_id: randomUUID(), ts: new Date().toISOString() })
     check(sell.status === 200 && sell.data.data.trade.pnl === 1, 'paper sell persists calculated PnL')
+    const alertWith = (fields: Record<string, unknown>) => request('/api/webhook', '', 'POST', {
+      ...payload, ...fields, alert_id: randomUUID(), ts: new Date().toISOString(),
+    })
+    await regression('B3 50 ETH sell clamps to held quantity, then a repeated sell writes nothing', async () => {
+      const entry = await alertWith({ price: 2000, amount: 0.25 })
+      const oversell = await alertWith({ action: 'sell', price: 2500, amount: 50 })
+      const repeat = await alertWith({ action: 'sell', price: 2500, amount: 1 })
+      const { count } = await a.client.from('trades').select('id', { count: 'exact', head: true })
+        .eq('bot_id', botA.id).eq('symbol', payload.symbol)
+      return entry.status === 200 && oversell.status === 200 && oversell.data.data.trade.size === 0.25
+        && oversell.data.data.trade.pnl === 125 && oversell.data.data.paperFill?.requestedQuantity === 50
+        && oversell.data.data.paperFill?.filledQuantity === 0.25
+        && repeat.status === 400 && repeat.data.error === 'No paper position to sell' && count === 4
+    })
+    await regression('B3 partial FIFO fill and simultaneous sells cannot overdraw the remainder', async () => {
+      if ((await alertWith({ price: 2000, amount: 0.2 })).status !== 200
+        || (await alertWith({ price: 2400, amount: 0.3 })).status !== 200) return false
+      const partial = await alertWith({ action: 'sell', price: 2500, amount: 0.3 })
+      const concurrent = await Promise.all([
+        alertWith({ action: 'sell', price: 2600, amount: 0.2 }),
+        alertWith({ action: 'sell', price: 2600, amount: 0.2 }),
+      ])
+      const exact = concurrent.find(result => result.status === 200)
+      return partial.status === 200 && partial.data.data.trade.pnl === 110
+        && exact?.data.data.trade.size === 0.2 && exact.data.data.trade.pnl === 40
+        && concurrent.filter(result => result.status === 400).length === 1
+    })
     await assertOwnRows(a.client, 'trades', a.id)
     check((await b.client.from('trades').select('id').eq('bot_id', botA.id)).data?.length === 0, 'other user cannot read paper fills')
     for (const user of [a, b]) {
@@ -252,7 +279,7 @@ async function main() {
     await a.client.from('user_subscriptions').update({ plan: 'pro' }).eq('user_id', a.id)
     check((await admin.from('user_subscriptions').select('plan').eq('user_id', a.id).single()).data?.plan === 'free', 'subscription plan cannot be elevated by client')
     const dashboard = await request('/api/strategy/dashboard', a.cookie)
-    check(dashboard.status === 200 && dashboard.data.data.strategies.length === 1 && dashboard.data.data.trades.length === 2, 'strategy dashboard returns owner strategy and paper fills')
+    check(dashboard.status === 200 && dashboard.data.data.strategies.length === 1 && dashboard.data.data.trades.length === 8, 'strategy dashboard returns owner strategy and paper fills')
     check((await request('/api/cron/paper-strategies')).status === 401, 'scheduler rejects missing cron authorization')
     check((await request(strategyPath, a.cookie, 'DELETE')).status === 200, 'owner can delete strategy')
     check((await request(`/api/bots/${botA.id}`, a.cookie, 'DELETE')).status === 204, 'owner can delete bot')
