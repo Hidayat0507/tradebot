@@ -22,7 +22,12 @@ export function formatOrderSizePct(v: number | string | null | undefined): strin
   return `${Number(n.toFixed(2))}% of balance`
 }
 
-export type BotMode = 'live' | 'paper' | 'testnet'
+export const botModes = ['paper', 'testnet', 'live'] as const
+export type BotMode = typeof botModes[number]
+
+export function isPaperMode(bot: { mode?: BotMode | null }) {
+  return bot.mode === 'paper' || process.env.TRADING_MODE === 'paper'
+}
 export const modeOf = (bot: { mode?: string | null }): BotMode =>
   bot.mode === 'paper' ? 'paper' : bot.mode === 'testnet' ? 'testnet' : 'live'
 export const isPaperTradeId = (externalId: string | null | undefined) => !!externalId && externalId.startsWith('paper-')

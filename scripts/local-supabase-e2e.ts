@@ -49,9 +49,9 @@ async function main() {
   } catch (error) {
     if ((error as Error).message.startsWith('Port 3100')) throw error
   }
-  const logDirectory = mkdtempSync(resolve(tmpdir(), 'tradebot-local-e2e-'))
-  const logPath = resolve(logDirectory, 'app.log')
-  const log = openSync(logPath, 'w', 0o600)
+  const logPath = process.env.TRADEBOT_E2E_APP_LOG
+    || resolve(mkdtempSync(resolve(tmpdir(), 'tradebot-local-e2e-')), 'app.log')
+  const log = openSync(logPath, 'wx', 0o600)
   const app = spawn(process.execPath, [resolve(root, 'node_modules/next/dist/bin/next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'], {
     cwd: root, detached: true, stdio: ['ignore', log, log],
     env: {
@@ -118,16 +118,13 @@ async function main() {
     const createBot = async (cookie: string, name: string) => {
       const response = await request('/api/bots', cookie, 'POST', {
         name, exchange: 'hyperliquid', pair: 'ETH/USDC:USDC', max_position_size: 0.01,
-        enabled: true, api_key: 'local-dummy-key', api_secret: 'local-dummy-secret', password: 'local-dummy-passphrase',
+        enabled: true, mode: 'paper',
       })
       check(response.status === 201, 'bot created through authenticated API')
       return response.data.data as { id: string; webhook_secret: string; api_secret?: string; password?: string }
     }
     const botA = await createBot(a.cookie, 'Local A')
     const botB = await createBot(b.cookie, 'Local B')
-    for (const bot of [botA, botB]) {
-      assert.equal((await admin.from('bots').update({ mode: 'paper' }).eq('id', bot.id)).error, null)
-    }
     // Run browser navigation before the HTTP regressions consume the local IP budget.
     if (process.env.TRADEBOT_PLAYWRIGHT_MODULE) {
       const require = createRequire(import.meta.url)
@@ -140,8 +137,9 @@ async function main() {
       })
       await testBrowser({ chromium, base, email: b.email, password: b.password, botId: botB.id, regression, fillWebhook })
     }
-    const stored = await admin.from('bots').select('api_secret, webhook_secret').eq('id', botA.id).single()
-    check(stored.data?.api_secret.startsWith('v1:') && stored.data?.webhook_secret.startsWith('sha256:'), 'credentials encrypted and webhook secret hashed at rest')
+    const stored = await admin.from('bots').select('api_key, api_secret, webhook_secret, mode').eq('id', botA.id).single()
+    check(stored.data?.mode === 'paper' && !stored.data.api_key && !stored.data.api_secret
+      && stored.data.webhook_secret.startsWith('sha256:'), 'paper bot has no exchange credentials and its webhook secret is hashed')
     check((await request('/api/bots', a.cookie)).data.data.every((row: { user_id: string }) => row.user_id === a.id), 'bot list contains only the signed-in owner')
     check((await request(`/api/bots/${botB.id}`, a.cookie)).status === 404, 'cross-owner bot API read rejected')
     check((await request(`/api/bots/${botB.id}`, a.cookie, 'PUT', { name: 'forbidden' })).status === 404, 'cross-owner bot API update rejected')
@@ -295,6 +293,11 @@ async function main() {
         .eq('details->>reason', 'symbol_mismatch').single()
       return rejected.status === 400 && rejected.data.error === 'Alert symbol must match the configured bot pair'
         && matched.status === 200 && matched.data.data.trade.symbol === payload.symbol && Boolean(data)
+    })
+    await regression('B10 paper asset balance uses the open position and last fill price', async () => {
+      const result = await request(`/api/exchange/balance?botId=${botA.id}`, a.cookie)
+      return result.status === 200 && result.data.data.mode === 'paper'
+        && result.data.data.balance.total.ETH === 0.01 && result.data.data.prices.ETH === 3000
     })
     await assertOwnRows(a.client, 'trades', a.id)
     check((await b.client.from('trades').select('id').eq('bot_id', botA.id)).data?.length === 0, 'other user cannot read paper fills')

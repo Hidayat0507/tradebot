@@ -266,3 +266,21 @@ persist a trade with a `paper-` external ID. Setting the persisted `bots.mode` t
 selects simulation, even when `TRADING_MODE=live`. Apply the bot trading mode
 migration before using this endpoint; existing bots default to `live`. For strategies that can emit multiple identical orders in one
 second, generate a distinct event nonce instead of the example composed alert ID.
+
+### Bot creation and paper balances
+
+`POST /api/bots` accepts `mode` of `paper` (the default), `testnet`, or
+`live`. Paper creation ignores exchange credentials. Testnet and live
+creation validate credentials before saving the bot. Set a bot's trading mode
+at creation. The settings update endpoint rejects attempts to change it.
+
+Paper fills are long-only, including on perpetual pairs. A SELL on a flat
+position returns HTTP 400 and creates no trade. A SELL larger than the position
+fills the held quantity using FIFO cost basis. The successful response includes
+`data.paperFill` with `requestedQuantity`, `filledQuantity`, and `clamped: true`.
+Spot and perpetual symbols remain distinct when checking the alert against the
+configured bot pair.
+
+Assets shows the open paper position for the configured pair, valued using the
+last simulated fill where the quote is USD, USDC, or USDT. The paper ledger has no
+starting cash balance and uses no exchange prices or credentials.

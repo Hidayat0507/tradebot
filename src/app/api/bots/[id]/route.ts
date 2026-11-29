@@ -39,6 +39,7 @@ export async function PUT(
     const { id } = await props.params;
     const { user } = await getBotWithOwnership(request, id)
     const payload = await parseJsonObject(request)
+    if ('mode' in payload) throw new ApiError('Trading mode can only be set when creating a bot', 400)
     validateBotData(payload, { partial: true })
     const body = payload as Partial<BotFormData>
 

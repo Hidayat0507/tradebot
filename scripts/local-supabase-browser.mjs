@@ -1,3 +1,6 @@
+import { resolve } from 'node:path'
+import { randomUUID } from 'node:crypto'
+
 /** Browser regressions against the isolated app with a fresh password login. */
 export async function testBrowser({ chromium, base, email, password, botId, regression, fillWebhook }) {
   const browser = await chromium.launch()
@@ -8,6 +11,8 @@ export async function testBrowser({ chromium, base, email, password, botId, regr
       return host === '127.0.0.1' || host === 'localhost' ? route.continue() : route.abort()
     })
     const page = await context.newPage()
+    const screenshot = name => process.env.TRADEBOT_E2E_SHOTS
+      ? page.screenshot({ path: resolve(process.env.TRADEBOT_E2E_SHOTS, name) }) : undefined
     page.setDefaultTimeout(8_000)
     const visit = path => page.goto(`${base}${path}`, { timeout: 120_000, waitUntil: 'networkidle' })
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
@@ -46,7 +51,28 @@ export async function testBrowser({ chromium, base, email, password, botId, regr
       return heading?.x > 0 && 'amount' in example && 'price' in example
     })
 
+    await regression('B10 create form defaults to Paper', async () =>
+      await page.getByLabel('Trading Mode').inputValue() === 'paper')
+
+    await regression('B10 Testnet form rejects missing sandbox credentials', async () => {
+      await page.getByLabel('Trading Mode').selectOption('testnet')
+      if (await page.getByLabel('Trading Pair').inputValue() !== 'BTC/USDT:USDT') {
+        console.error('B10 browser testnet pair was not selected')
+        return false
+      }
+      await page.getByLabel('Bot Name').fill('Browser Testnet')
+      await page.getByRole('button', { name: 'Continue' }).click()
+      await page.getByLabel('Stop-loss (%)').fill('5')
+      await page.getByRole('button', { name: 'Continue' }).click()
+      await page.getByLabel('API Key', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Create Bot' }).click()
+      await page.getByText('API Key is required', { exact: true }).waitFor()
+      return await page.getByText('API Secret is required for Bitget', { exact: true }).isVisible()
+        && await page.getByText('API passphrase is required for Bitget').isVisible()
+    })
+    await visit('/bots/create')
     await regression('B12 credentials validate on final submit, without errors on arrival', async () => {
+      await page.getByLabel('Trading Mode').selectOption('live')
       await page.getByLabel('Bot Name').fill('Browser Regression')
       await page.getByRole('button', { name: 'Continue' }).click()
       await page.getByLabel('Stop-loss (%)').fill('5')
@@ -79,6 +105,7 @@ export async function testBrowser({ chromium, base, email, password, botId, regr
       await page.getByRole('textbox', { name: 'Search logs' }).fill('Order')
       await page.getByRole('combobox', { name: 'Filter logs by type' }).click()
       await page.getByRole('option', { name: 'Success' }).click()
+      await screenshot('1106-activity-logs.png')
       return await page.getByRole('cell', { name: 'Order filled', exact: true }).isVisible()
         && await page.getByRole('cell', { name: 'Order placed', exact: true }).count() === 0
     })
@@ -91,6 +118,63 @@ export async function testBrowser({ chromium, base, email, password, botId, regr
       await page.keyboard.press('Escape')
       await dialog.waitFor({ state: 'hidden' })
       return trigger.evaluate(button => button === document.activeElement)
+    })
+
+    let paperBot
+    await regression('B10 a paper bot created in Chromium accepts a webhook fill without credential validation', async () => {
+      await visit('/bots/create')
+      let validationRequests = 0
+      const track = req => {
+        if (new URL(req.url()).pathname === '/api/exchange/validate') validationRequests++
+      }
+      page.on('request', track)
+      try {
+        await page.getByLabel('Bot Name').fill('Browser Paper')
+        await page.getByRole('button', { name: 'Continue' }).click()
+        await page.getByLabel('Stop-loss (%)').fill('5')
+        await page.getByRole('button', { name: 'Continue' }).click()
+        if (await page.getByLabel('API Key', { exact: true }).isVisible()) return false
+        const responsePromise = page.waitForResponse(res => new URL(res.url()).pathname === '/api/bots' && res.request().method() === 'POST')
+        await page.getByRole('button', { name: 'Create Bot' }).click()
+        const response = await responsePromise
+        const { data } = await response.json()
+        if (response.status() !== 201 || data?.mode !== 'paper' || validationRequests) return false
+        await visit('/bots')
+        const card = page.getByRole('listitem').filter({ hasText: 'Browser Paper' })
+        await card.getByRole('button', { name: 'Activate' }).click()
+        await card.getByRole('button', { name: 'Pause' }).waitFor()
+        const fill = await page.request.post(`${base}/api/webhook`, { data: {
+          bot_id: data.id, secret: data.webhook_secret, symbol: data.pair, action: 'buy',
+          price: 2500, amount: 0.25, alert_id: randomUUID(), ts: new Date().toISOString(),
+        } })
+        if (!fill.ok() || (await fill.json()).data.trade.size !== 0.25) return false
+        paperBot = data.id
+        return true
+      } finally {
+        page.off('request', track)
+      }
+    })
+    await regression('B10 Assets shows the paper position without requesting exchange quotes', async () => {
+      if (!paperBot) return false
+      const outbound = []
+      const track = req => {
+        const url = new URL(req.url())
+        if (!['127.0.0.1', 'localhost'].includes(url.hostname) || url.pathname === '/api/exchange/market') {
+          outbound.push(url.pathname)
+        }
+      }
+      page.on('request', track)
+      try {
+        await page.setViewportSize({ width: 1280, height: 844 })
+        await visit('/assets')
+        const row = page.getByRole('row').filter({ hasText: 'Browser Paper' })
+        await row.getByText('Paper balance', { exact: true }).waitFor()
+        await row.getByText(/0\.2500/).waitFor()
+        await screenshot('1106-paper-assets.png')
+        return outbound.length === 0
+      } finally {
+        page.off('request', track)
+      }
     })
   } finally {
     await browser.close()

@@ -15,6 +15,7 @@ import {
 } from '@/app/api/_middleware/api-handler';
 import { logger, normalizeError } from '@/lib/logging';
 import { resolveBotLimit } from '@/lib/subscriptions';
+import { validateExchangeCredentials } from '@/app/api/_middleware/exchange';
 
 type BotInsert = Database['public']['Tables']['bots']['Insert']
 
@@ -46,6 +47,10 @@ export async function POST(request: NextRequest) {
     const body = await parseJsonObject(request)
     validateBotData(body);
     const payload = body as BotFormData;
+    const mode = body.mode === undefined ? 'paper' : body.mode;
+    if (mode !== 'paper' && mode !== 'testnet' && mode !== 'live') {
+      throw new ApiError('Trading mode must be paper, testnet, or live', 400);
+    }
 
     try {
       const { limit } = await resolveBotLimit(supabase, user)
@@ -78,28 +83,24 @@ export async function POST(request: NextRequest) {
     const webhookSecret = randomBytes(32).toString('hex')
     const webhookSecretHash = 'sha256:' + createHash('sha256').update(webhookSecret).digest('hex')
 
-    // Encrypt API secret if provided, or use empty string
-    let apiSecret = '';
-    if (payload.api_secret) {
-      apiSecret = await encrypt(payload.api_secret);
-    }
-
-    // Encrypt password if provided, or use empty string
-    let password = '';
-    if (payload.password) {
-      password = await encrypt(payload.password);
-    }
+    const exchange = payload.exchange.toLowerCase();
+    const credentials = await validateExchangeCredentials({ mode, exchange, pair: payload.pair }, {
+      apiKey: body.api_key, apiSecret: body.api_secret, password: body.password,
+    });
+    const apiSecret = credentials.apiSecret ? await encrypt(credentials.apiSecret) : '';
+    const password = credentials.password ? await encrypt(credentials.password) : undefined;
 
     // Prepare botData without password to satisfy TypeScript
     const botData: BotInsert = {
       user_id: user.id,
       name: payload.name,
-      exchange: payload.exchange,
+      exchange,
+      mode,
       pair: payload.pair,
       max_position_size: payload.max_position_size || 0.01,
       stoploss_percentage: payload.stoploss_percentage,
       enabled: payload.enabled || false,
-      api_key: payload.api_key || '',
+      api_key: credentials.apiKey,
       api_secret: apiSecret,
       webhook_secret: webhookSecretHash,
       created_at: new Date().toISOString(),

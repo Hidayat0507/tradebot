@@ -9,12 +9,17 @@ vi.mock('ccxt', () => {
   return { bitget: mocks.client, hyperliquid: mocks.client, AuthenticationError: ExchangeError,
     PermissionDenied: ExchangeError, RateLimitExceeded: ExchangeError, NetworkError: ExchangeError, ExchangeError }
 })
-vi.mock('@/app/api/_middleware/webhook/save-trade', () => ({ saveTrade: vi.fn(async (_db, _user, _bot, order) => order) }))
 vi.mock('@/utils/encryption', () => ({ decrypt: mocks.decrypt }))
 vi.mock('@/lib/logging', () => ({ logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }, normalizeError: (e: unknown) => e }))
 vi.mock('@/utils/supabase/server', () => {
   const query = { select() { return query }, eq() { return query }, single: mocks.single, insert: vi.fn(async () => ({ error: null })) }
-  const client = { from: vi.fn(() => query), auth: { getUser: mocks.getUser } }
+  const client = {
+    from: vi.fn((table: string) => table === 'logs' ? { insert: () => ({ abortSignal: async () => ({ error: null }) }) } : query),
+    rpc: async (_function: string, fill: { p_external_id: string; p_size: number; p_price: number }) => ({
+      data: [{ external_id: fill.p_external_id, size: fill.p_size, price: fill.p_price }], error: null,
+    }),
+    auth: { getUser: mocks.getUser },
+  }
   return { createServiceClient: vi.fn(() => client), createClient: vi.fn(async () => client) }
 })
 vi.mock('@supabase/ssr', () => ({ createServerClient: vi.fn(() => ({ auth: { getUser: mocks.getUser } })) }))
@@ -75,7 +80,7 @@ describe('webhook security', () => {
   it('simulates a paper fill without exchange calls', async () => {
     const response = await POST(webhook())
     expect(response.status, JSON.stringify(await response.clone().json())).toBe(200)
-    expect((await response.json()).data.trade).toMatchObject({ amount: 2, price: 100 })
+    expect((await response.json()).data.trade).toMatchObject({ size: 2, price: 100 })
     expect((await POST(webhook())).status).toBe(200)
     expect(mocks.client).not.toHaveBeenCalled()
     expect(mocks.order).not.toHaveBeenCalled()

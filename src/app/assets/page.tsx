@@ -9,7 +9,8 @@ import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from '@/components/ui/card';
 import { createClient } from '@/utils/supabase/client';
 import { Chart, ArcElement, Tooltip, Legend } from 'chart.js';
-import ExchangePieChart from './components/exchange-pie-chart';
+import ExchangePieChart, { type ExchangeBalances } from './components/exchange-pie-chart';
+import type { BotMode } from '@/lib/bot-config';
 import { 
   Table, 
   TableBody, 
@@ -32,14 +33,11 @@ import {
 import { 
   RefreshCcw, 
   Search, 
-  Wallet, 
   TrendingUp, 
   Building2,
-  Plus,
   Loader2,
   DollarSign
 } from 'lucide-react';
-import Link from 'next/link';
 
 Chart.register(ArcElement, Tooltip, Legend);
 
@@ -59,6 +57,7 @@ interface CurrencyBalance {
 
 interface BotBalance {
   botId: string;
+  mode?: BotMode;
   balance: Record<string, CurrencyBalance>;
   usdValue: number;
   hasUnavailablePrice: boolean;
@@ -122,6 +121,7 @@ export default function AssetsPage() {
       }
 
       const payload = await response.json();
+      const mode: BotMode | undefined = payload?.data?.mode;
       const balanceData = payload?.data?.balance as {
         total?: Record<string, number>
         free?: Record<string, number>
@@ -131,6 +131,7 @@ export default function AssetsPage() {
       if (!balanceData || !balanceData.total) {
         setBalances(prev => new Map(prev).set(botId, {
           botId,
+          mode,
           balance: {},
           usdValue: 0,
           hasUnavailablePrice: false,
@@ -156,9 +157,13 @@ export default function AssetsPage() {
         }
       }
 
-      const livePrices = await fetchLivePrices(bot.exchange, currenciesNeedingPrice);
+      const prices: Record<string, number | null | undefined> = mode === 'paper'
+        ? payload.data.prices
+        : mode === 'testnet'
+          ? Object.fromEntries(currenciesNeedingPrice.filter(currency => STABLECOINS.has(currency)).map(currency => [currency, 1]))
+          : await fetchLivePrices(bot.exchange, currenciesNeedingPrice);
       for (const currency of currenciesNeedingPrice) {
-        formatted[currency].priceUsd = livePrices[currency] ?? null;
+        formatted[currency].priceUsd = prices[currency] ?? null;
       }
 
       // Calculate USD value from whatever prices resolved; flag the rest as unavailable
@@ -174,6 +179,7 @@ export default function AssetsPage() {
 
       setBalances(prev => new Map(prev).set(botId, {
         botId,
+        mode,
         balance: formatted,
         usdValue: totalUsdValue,
         hasUnavailablePrice,
@@ -240,8 +246,9 @@ export default function AssetsPage() {
 
   // Calculate stats
   const stats = useMemo(() => {
-    const totalValue = Array.from(balances.values()).reduce((sum, b) => sum + b.usdValue, 0);
-    const hasUnavailablePrice = Array.from(balances.values()).some(b => b.hasUnavailablePrice);
+    const liveBalances = Array.from(balances.values()).filter(b => b.mode === 'live');
+    const totalValue = liveBalances.reduce((sum, b) => sum + b.usdValue, 0);
+    const hasUnavailablePrice = liveBalances.some(b => b.hasUnavailablePrice);
     const uniqueAssets = new Set<string>();
     balances.forEach(b => {
       Object.keys(b.balance).forEach(asset => uniqueAssets.add(asset));
@@ -255,6 +262,24 @@ export default function AssetsPage() {
       totalExchanges: uniqueExchanges.size,
     };
   }, [balances, bots]);
+
+  const chartBalances = useMemo(() => {
+    const groups: ExchangeBalances = {};
+    for (const bot of bots) {
+      const result = balances.get(bot.id);
+      if (!result || result.loading || result.error) continue;
+      const label = result.mode === 'paper' ? `Paper · ${bot.exchange}`
+        : result.mode === 'testnet' ? `Testnet · ${bot.exchange}` : bot.exchange;
+      const group = (groups[label] ??= {});
+      for (const [asset, balance] of Object.entries(result.balance)) {
+        if (balance.total <= 0) continue;
+        const item = (group[asset] ??= { usdValue: 0, priceUnavailable: false });
+        item.usdValue += balance.total * (balance.priceUsd ?? 0);
+        item.priceUnavailable ||= balance.priceUsd === null;
+      }
+    }
+    return groups;
+  }, [bots, balances]);
 
   const uniqueExchanges = Array.from(new Set(bots.map(b => b.exchange)));
 
@@ -337,7 +362,7 @@ export default function AssetsPage() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Card className="bg-white/70 dark:bg-gray-800/70 backdrop-blur-xl">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Total Portfolio Value</CardTitle>
+              <CardTitle className="text-sm font-medium">Live Portfolio Value</CardTitle>
               <DollarSign className="h-4 w-4 text-green-600" />
             </CardHeader>
             <CardContent>
@@ -386,7 +411,7 @@ export default function AssetsPage() {
             <CardDescription>Breakdown of your portfolio by exchange</CardDescription>
           </CardHeader>
           <CardContent>
-            <ExchangePieChart bots={bots} />
+            <ExchangePieChart exchangeBalances={chartBalances} loading={bots.some(bot => balances.get(bot.id)?.loading !== false)} />
           </CardContent>
         </Card>
 
@@ -465,6 +490,11 @@ export default function AssetsPage() {
                               <div className="text-red-500 text-sm">{botBalance.error}</div>
                             ) : (
                               <div className="space-y-1">
+                                {botBalance?.mode === 'paper' && <Badge variant="secondary">Paper balance</Badge>}
+                                {botBalance?.mode === 'testnet' && <Badge variant="secondary">Testnet balance</Badge>}
+                                {botBalance?.mode === 'paper' && !Object.keys(botBalance.balance).length && (
+                                  <p className="text-sm text-muted-foreground">No open paper positions</p>
+                                )}
                                 {Object.entries(botBalance?.balance || {})
                                   .filter(([, data]) => data.total > 0)
                                   .slice(0, 3)
@@ -504,6 +534,9 @@ export default function AssetsPage() {
                                     maximumFractionDigits: 2
                                   })}
                                 </span>
+                                {botBalance?.mode === 'paper' && botBalance.usdValue > 0 && (
+                                  <div className="text-xs font-normal text-muted-foreground">At last paper fill</div>
+                                )}
                                 {botBalance?.hasUnavailablePrice && (
                                   <div className="text-xs font-normal text-amber-600 dark:text-amber-400">Some prices unavailable</div>
                                 )}

@@ -1,4 +1,6 @@
-import { assertTestnetClient } from '@/lib/exchanges/testnet';
+import { assertTestnetClient, TestnetGuardError } from '@/lib/exchanges/testnet';
+import { isPaperMode, type BotMode } from '@/lib/bot-config';
+export { isPaperMode };
 import { createHash } from 'crypto';
 import type { TradingViewSignal } from '@/types';
 import { ApiError } from '../api-handler';
@@ -14,13 +16,9 @@ export interface BotData {
   pair: string;
   order_size?: number;
   max_position_size?: number;
-  mode?: 'paper' | 'live' | 'testnet';
+  mode?: BotMode;
   name: string;
   password?: string;
-}
-
-export function isPaperMode(bot: BotData): boolean {
-  return bot.mode === 'paper' || process.env.TRADING_MODE === 'paper';
 }
 
 export function validateOrderSafety(alert: TradingViewSignal, bot: BotData): void {
@@ -122,7 +120,7 @@ export async function executeTrade(
       });
     return { order, calculatedAmount: amount };
   } catch (error: unknown) {
-    if (error instanceof ApiError) throw error;
+    if (error instanceof ApiError || error instanceof TestnetGuardError) throw error;
     throw new ApiError('Failed to execute trade', 500);
   }
 }

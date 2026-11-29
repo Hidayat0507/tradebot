@@ -1,105 +1,18 @@
-import { friendlyError } from '@/lib/friendly-error'
-import { fetchLivePrices } from '@/lib/asset-prices';
-import React, { useEffect, useState } from 'react';
 import { Pie } from 'react-chartjs-2';
 import { Chart, ArcElement, Tooltip, Legend } from 'chart.js';
 Chart.register(ArcElement, Tooltip, Legend);
 
-interface BotForChart {
-  id: string;
-  name: string;
-  exchange: string;
-}
+export type ExchangeBalances = Record<string, Record<string, { usdValue: number; priceUnavailable: boolean }>>;
 
-interface AssetBalance {
-  amount: number;
-  usdValue: number;
-  priceUnavailable: boolean;
-}
-
-interface ExchangeBalances {
-  [exchange: string]: {
-    [asset: string]: AssetBalance;
-  };
-}
-
-export default function ExchangePieChart({ bots }: { bots: BotForChart[] }) {
-  const [exchangeBalances, setExchangeBalances] = useState<ExchangeBalances>({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    async function fetchAllBalances() {
-      setLoading(true);
-      setError(null);
-      try {
-        // Group incoming bots by exchange
-        const grouped: Record<string, BotForChart[]> = {};
-        bots.forEach((bot) => {
-          if (!grouped[bot.exchange]) grouped[bot.exchange] = [];
-          grouped[bot.exchange].push(bot);
-        });
-
-        // For each exchange, fetch and aggregate raw balances using the server API per bot
-        const balances: ExchangeBalances = {};
-        for (const [exchange, botsInExchange] of Object.entries(grouped)) {
-          const assetAmounts: Record<string, number> = {};
-          await Promise.all(
-            botsInExchange.map(async (bot) => {
-              try {
-                const res = await fetch(`/api/exchange/balance?botId=${encodeURIComponent(bot.id)}`, {
-                  method: 'GET',
-                  cache: 'no-store',
-                });
-                if (!res.ok) return;
-                const payload = await res.json();
-                const balanceData = payload?.data?.balance as {
-                  total?: Record<string, number>
-                } | undefined;
-                if (!balanceData || !balanceData.total) return;
-
-                for (const [asset, amount] of Object.entries(balanceData.total)) {
-                  if (!amount || typeof amount !== 'number' || amount <= 0) continue;
-                  assetAmounts[asset] = (assetAmounts[asset] ?? 0) + amount;
-                }
-              } catch {
-                // ignore this bot on error
-              }
-            })
-          );
-
-          // Fetch one batch of live prices per exchange for every asset held
-          const currenciesNeedingPrice = Object.keys(assetAmounts);
-          const livePrices = await fetchLivePrices(exchange, currenciesNeedingPrice);
-
-          const assetTotals: { [asset: string]: AssetBalance } = {};
-          for (const [asset, amount] of Object.entries(assetAmounts)) {
-            const price = livePrices[asset] ?? null;
-            assetTotals[asset] = {
-              amount,
-              usdValue: price === null ? 0 : amount * price,
-              priceUnavailable: price === null,
-            };
-          }
-          balances[exchange] = assetTotals;
-        }
-
-        setExchangeBalances(balances);
-      } catch (err: any) {
-        setError(friendlyError(err, 'We could not load exchange balances. Please try again.'));
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchAllBalances();
-  }, [bots]);
-
-  if (loading) return <div className="flex items-center justify-center py-8 text-gray-500">Loading exchange balances...</div>;
-  if (error) return <div className="text-red-500 text-center py-8">{error}</div>;
+export default function ExchangePieChart({ exchangeBalances, loading }: { exchangeBalances: ExchangeBalances; loading: boolean }) {
+  if (loading) return <div className="flex items-center justify-center py-8 text-gray-500">Loading balances...</div>;
+  if (!Object.values(exchangeBalances).some(group => Object.keys(group).length)) {
+    return <p className="py-8 text-center text-sm text-muted-foreground">No positions to show.</p>;
+  }
 
   return (
     <div className="flex flex-wrap gap-8 justify-center">
-      {Object.entries(exchangeBalances).map(([exchange, assetBalances]) => {
+      {Object.entries(exchangeBalances).filter(([, group]) => Object.keys(group).length).map(([exchange, assetBalances]) => {
         // Calculate total USD value
         const totalUsdValue = Object.values(assetBalances).reduce((sum, asset) => sum + asset.usdValue, 0);
         
