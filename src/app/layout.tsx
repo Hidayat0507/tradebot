@@ -9,7 +9,7 @@ import { Toaster } from "@/components/ui/toaster"
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
-  title: APP_NAME,
+  title: { default: APP_NAME, template: `%s | ${APP_NAME}` },
   description: "TradingView to Crypto Exchange Bot",
 }
 

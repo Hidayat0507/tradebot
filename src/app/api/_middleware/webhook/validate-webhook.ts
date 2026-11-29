@@ -1,6 +1,5 @@
 import type { TradingViewSignal } from '@/types';
 import { ApiError, validateFields } from '../api-handler';
-import { logger } from '@/lib/logging';
 
 /**
  * Validate webhook alert data
@@ -94,12 +93,6 @@ export function validateWebhookAlert(data: unknown): TradingViewSignal {
     amount: alertWithoutSecret.amount as number | undefined,
     order_size: alertWithoutSecret.order_size as number | undefined,
   };
-
-  logger.info('Webhook alert validated', {
-    botId: result.bot_id,
-    symbol: result.symbol,
-    action: result.action
-  });
 
   return result;
 }

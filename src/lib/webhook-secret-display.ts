@@ -7,9 +7,9 @@ export type SecretDisplay =
   | { kind: 'hidden' }                 // stored hashed: not recoverable, offer regenerate
   | { kind: 'missing' }                // no secret at all: must generate
 
-export function secretDisplay(stored: string | null | undefined, freshPlaintext: string | null | undefined): SecretDisplay {
+export function secretDisplay(hasSecret: boolean, freshPlaintext: string | null | undefined): SecretDisplay {
   if (freshPlaintext && !freshPlaintext.startsWith('sha256:')) return { kind: 'fresh', value: freshPlaintext }
-  if (!stored) return { kind: 'missing' }
+  if (!hasSecret) return { kind: 'missing' }
   return { kind: 'hidden' }
 }
 

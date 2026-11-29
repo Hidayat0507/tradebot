@@ -21,11 +21,11 @@ applies pending migrations with `migration up --local`, runs the pgTAP owner/RLS
 suite, and launches its own Next.js server at http://127.0.0.1:3100. It refuses an
 already running app on that port. It creates synthetic users through Auth, signs
 in with password authentication and SSR cookies, then tests the application APIs
-and database with real user JWTs. This is an HTTP/API e2e suite; it does not automate
-browser clicks or place sandbox exchange orders.
+and database with real user JWTs. Set `TRADEBOT_PLAYWRIGHT_MODULE` to enable
+Chromium checks. All local orders are simulated.
 
 Coverage includes rejected passwords; verified sessions; protected-page redirects;
-bot creation, encryption and hashed webhook secrets; owner updates/deletion;
+paper bot creation and hashed webhook secrets; owner updates/deletion;
 cross-user read/update/delete attempts; Pine sample preview and strategy saving;
 column grants; anonymous access; replay claims; paper buy/sell fills and PnL;
 owner-only dashboard queries; subscription isolation; cron authentication; cascading
@@ -39,8 +39,8 @@ CLI/app processes. Retain that file while the stack is running.
 The runner reads only keys returned by **local** `supabase status`, checks the exact
 loopback API URL, and never prints keys or sessions. Its app receives `TRADING_MODE=paper`,
 a temporary encryption key, and no inherited hosted-service credentials. A preload
-guard rejects outbound connections outside loopback. App logs stay in a private
-system temporary directory; the runner prints their path for troubleshooting.
+guard rejects outbound connections outside loopback. By default, app logs stay
+in a private system temporary directory. The runner prints the log path.
 It shuts down its app process group on completion and leaves Supabase running.
 Do not run `npm run build` concurrently with this suite: both use Next.js’s `.next`
 directory.
@@ -87,11 +87,22 @@ hosted database by the local scripts.
 - `supabase:reset` is optional and destructive to this local database only. The
   e2e runner itself uses pending migrations and never resets your database.
 
-Validated in this run: 55 HTTP/API e2e checks and 49 pgTAP RLS checks passed,
-along with the offline unit and database suites.
+The HTTP runner prints its check count and the pgTAP summary prints the current
+RLS check count. To include the browser regressions, set
+`TRADEBOT_PLAYWRIGHT_MODULE` to the absolute path to a locally installed
+Playwright module with Chromium available, then run `npm run test:e2e:local`.
 
 The wrappers use explicit `--local` for database commands and do not offer hosted
 flags. Do not run `supabase link`, `db push`, or `db reset --linked` for this workflow.
 
 See the official [local development guide](https://supabase.com/docs/guides/local-development/cli/getting-started)
 and [migration guide](https://supabase.com/docs/guides/local-development/database-migrations).
+
+With Chromium enabled, the runner also checks that a paper bot created through
+the wizard accepts a webhook fill, appears in Assets without requesting exchange
+quotes, and that the Activity Logs page shows the fill. The owner/RLS suite
+checks that authenticated clients can only read their own activity. The paper
+sell cases check FIFO, oversell clamping, flat positions, and competing sells.
+
+Set `TRADEBOT_E2E_APP_LOG` to an unused local path for the private app log and
+`TRADEBOT_E2E_SHOTS` to an existing directory to save Chromium screenshots.

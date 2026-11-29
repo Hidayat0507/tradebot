@@ -39,12 +39,12 @@ select is(pg_temp.affected($$delete from public.trades where user_id = '10000000
 select lives_ok($$insert into public.trades (user_id, bot_id, external_id, symbol, side, status, size) values ('10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 'client', 'BTC/USDT', 'buy', 'OPEN', 1)$$, 'trades: owner can insert');
 select throws_ok($$insert into public.trades (user_id, bot_id, external_id, symbol, side, status, size) values ('10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', 'client', 'BTC/USDT', 'buy', 'OPEN', 1)$$, '42501', null, 'trades: cannot insert as another owner');
 select throws_ok($$update public.trades set user_id = '10000000-0000-0000-0000-000000000002' where user_id = '10000000-0000-0000-0000-000000000001'$$, '42501', null, 'trades: cannot transfer ownership');
-select is((select count(*)::integer from public.logs where user_id = '10000000-0000-0000-0000-000000000001'), 1, 'logs: owner can read');
+select is((select count(*)::integer from public.logs where user_id = '10000000-0000-0000-0000-000000000001' and message = 'Bot created'), 2, 'logs: owner can read bot creation events');
 select is((select count(*)::integer from public.logs where user_id = '10000000-0000-0000-0000-000000000002'), 0, 'logs: cannot read another owner');
-select is(pg_temp.affected($$update public.logs set message = 'changed' where user_id = '10000000-0000-0000-0000-000000000001'$$), 1, 'logs: owner can update');
-select is(pg_temp.affected($$update public.logs set message = 'changed' where user_id = '10000000-0000-0000-0000-000000000002'$$), 0, 'logs: cannot update another owner');
-select is(pg_temp.affected($$delete from public.logs where user_id = '10000000-0000-0000-0000-000000000002'$$), 0, 'logs: cannot delete another owner');
-select lives_ok($$insert into public.logs (user_id, bot_id, type, message) values ('10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 'info', 'client')$$, 'logs: owner can insert');
+select throws_ok($$update public.logs set message = 'changed' where user_id = '10000000-0000-0000-0000-000000000001'$$, '42501', null, 'logs: owner cannot edit activity');
+select throws_ok($$update public.logs set message = 'changed' where user_id = '10000000-0000-0000-0000-000000000002'$$, '42501', null, 'logs: cannot update another owner');
+select throws_ok($$delete from public.logs where user_id = '10000000-0000-0000-0000-000000000002'$$, '42501', null, 'logs: cannot delete another owner');
+select throws_ok($$insert into public.logs (user_id, bot_id, type, message) values ('10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 'info', 'client')$$, '42501', null, 'logs: owner cannot forge an activity entry');
 select throws_ok($$insert into public.logs (user_id, bot_id, type, message) values ('10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', 'info', 'client')$$, '42501', null, 'logs: cannot insert as another owner');
 select throws_ok($$update public.logs set user_id = '10000000-0000-0000-0000-000000000002' where user_id = '10000000-0000-0000-0000-000000000001'$$, '42501', null, 'logs: cannot transfer ownership');
 -- Owner SELECT is intentionally retained; only credential writes are restricted.
@@ -66,7 +66,7 @@ select throws_ok($$insert into public.bots (user_id, name, exchange, pair, max_p
 select ok(not has_column_privilege('authenticated', 'public.bots', 'password', 'UPDATE'), 'client cannot update password');
 select throws_ok($$update public.bots set password = 'forbidden' where user_id = '10000000-0000-0000-0000-000000000001'$$, '42501', null, 'password: update denied at runtime');
 select throws_ok($$update public.bots set user_id = '10000000-0000-0000-0000-000000000002'$$, '42501', null, 'bots: ownership changes denied');
-select lives_ok($$delete from public.logs$$, 'owner can delete own logs');
+select throws_ok($$delete from public.logs$$, '42501', null, 'owner cannot directly delete activity');
 select lives_ok($$delete from public.trades$$, 'owner can delete own trades');
 select lives_ok($$delete from public.bots$$, 'owner can delete own bots');
 reset role;

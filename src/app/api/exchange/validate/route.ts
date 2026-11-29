@@ -1,48 +1,14 @@
-import { NextResponse } from 'next/server';
-import type { NextRequest } from 'next/server';
-import { validateAndStoreCredentials, ExchangeError } from '@/app/api/_middleware/exchange';
-import type { SupportedExchange } from '@/lib/database/schema';
+import { NextResponse, type NextRequest } from 'next/server'
+import { validateAndStoreCredentials } from '@/app/api/_middleware/exchange'
+import { ApiError, handleApiError, parseJsonObject } from '@/app/api/_middleware/api-handler'
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { apiKey, apiSecret, exchange, botId, password } = body;
-
-    // Validate required fields
-    if (!exchange) {
-      throw new ExchangeError('Exchange is required', 400);
-    }
-
-    if (!botId) {
-      throw new ExchangeError('Bot ID is required', 400);
-    }
-
-    // For Hyperliquid, apiKey is the wallet address
-    if (!apiKey) {
-      throw new ExchangeError(
-        exchange === 'hyperliquid' 
-          ? 'Wallet address is required' 
-          : 'API key is required',
-        400
-      );
-    }
-
-    // Validate and store credentials (Bitget requires passphrase)
-    const result = await validateAndStoreCredentials(
-      request,
-      botId,
-      apiKey,
-      apiSecret || '', // Use empty string for Hyperliquid
-      exchange as SupportedExchange,
-      password // Bitget passphrase (optional for other exchanges)
-    );
-
-    return NextResponse.json(result);
-  } catch (error: unknown) {
-    // Use statusCode from ExchangeError if available
-    const status = error instanceof ExchangeError ? error.statusCode : 500;
-    const message = error instanceof Error ? error.message : 'Failed to validate exchange credentials';
-    
-    return NextResponse.json({ error: message }, { status });
+    const { apiKey, apiSecret, exchange, botId, password } = await parseJsonObject(request)
+    if (exchange !== 'hyperliquid' && exchange !== 'bitget') throw new ApiError('Valid exchange is required', 400)
+    if (typeof botId !== 'string' || !botId) throw new ApiError('Bot ID is required', 400)
+    return NextResponse.json(await validateAndStoreCredentials(request, botId, apiKey, apiSecret, exchange, password))
+  } catch (error) {
+    return handleApiError(error instanceof ApiError ? error : new ApiError('Failed to validate exchange credentials', 500))
   }
 }

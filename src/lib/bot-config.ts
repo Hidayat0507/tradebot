@@ -1,3 +1,6 @@
+export const BOT_NAME_MAX_LENGTH = 100
+export const STOP_LOSS = { min: 0.1, max: 50 } as const
+
 /**
  * Single meaning for `bots.max_position_size` everywhere in the UI and API:
  * the DEFAULT ORDER SIZE as a PERCENT OF AVAILABLE BALANCE (quote currency for buys,
@@ -19,7 +22,12 @@ export function formatOrderSizePct(v: number | string | null | undefined): strin
   return `${Number(n.toFixed(2))}% of balance`
 }
 
-export type BotMode = 'live' | 'paper' | 'testnet'
+export const botModes = ['paper', 'testnet', 'live'] as const
+export type BotMode = typeof botModes[number]
+
+export function isPaperMode(bot: { mode?: BotMode | null }) {
+  return bot.mode === 'paper' || process.env.TRADING_MODE === 'paper'
+}
 export const modeOf = (bot: { mode?: string | null }): BotMode =>
   bot.mode === 'paper' ? 'paper' : bot.mode === 'testnet' ? 'testnet' : 'live'
 export const isPaperTradeId = (externalId: string | null | undefined) => !!externalId && externalId.startsWith('paper-')

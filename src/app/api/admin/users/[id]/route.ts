@@ -60,6 +60,7 @@ export async function PATCH(
 
     return NextResponse.json({ success: true })
   } catch (error: any) {
+    if (error instanceof ApiError) return NextResponse.json({ error: error.message }, { status: error.statusCode })
     console.error('Admin user update error:', error)
     return NextResponse.json(
       { error: error.message || 'Failed to update user' },

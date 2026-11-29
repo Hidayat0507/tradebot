@@ -315,7 +315,8 @@ export async function validateMarket(exchange: ExchangeClient, symbol: string): 
 export async function fetchBalance(
   exchange: ExchangeClient,
   exchangeId: string,
-  credentials: ResolvedExchangeCredentials
+  credentials: ResolvedExchangeCredentials,
+  overrideParams?: Record<string, unknown>
 ) {
   const plugin = getPluginForExchange(exchangeId as SupportedExchange)
 
@@ -328,7 +329,7 @@ export async function fetchBalance(
     })
 
     const params = plugin.getBalanceParams?.(credentials)
-    const balance = await exchange.fetchBalance(params) as BalanceMap
+    const balance = await exchange.fetchBalance(overrideParams ? { ...params, ...overrideParams } : params) as BalanceMap
 
     logger.info('Balance fetched successfully', {
       exchange: exchange.id,

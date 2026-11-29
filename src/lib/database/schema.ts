@@ -308,6 +308,17 @@ export interface Database {
       [_ in never]: never
     }
     Functions: {
+      paper_inventory: {
+        Args: { p_bot_id: string; p_user_id: string; p_symbols: string[]; p_size: number; p_price: number }
+        Returns: { open_size: number; pnl: number; last_price: number | null }[]
+      }
+      record_paper_fill: {
+        Args: {
+          p_bot_id: string; p_user_id: string; p_external_id: string; p_symbol: string;
+          p_side: string; p_size: number; p_price: number; p_symbols: string[]
+        }
+        Returns: Database['public']['Tables']['trades']['Row'][]
+      }
       claim_strategy_order: {
         Args: { p_bot_id: string; p_alert_id: string; p_ts: string }
         Returns: string

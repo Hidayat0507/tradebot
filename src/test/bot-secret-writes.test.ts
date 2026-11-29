@@ -1,21 +1,28 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
   cookie: { from: vi.fn(), auth: { getUser: vi.fn() } },
   service: { from: vi.fn() },
   createService: vi.fn(),
-  loadMarkets: vi.fn(), fetchBalance: vi.fn(),
+  loadMarkets: vi.fn(), fetchBalance: vi.fn(), sandbox: vi.fn(),
 }))
 vi.mock('@/utils/supabase/server', () => ({
-  createClient: vi.fn(async () => mocks.cookie),
+  createClient: async () => mocks.cookie,
   createServiceClient: mocks.createService,
 }))
 vi.mock('ccxt', () => ({ default: { bitget: vi.fn(), hyperliquid: vi.fn() } }))
 vi.mock('@/lib/exchanges/registry', () => ({
   listEnabledExchanges: () => [{ id: 'bitget' }],
-  getExchangePlugin: () => ({ requiredCredentials: ['apiKey', 'apiSecret'],
-    createClient: async () => ({ loadMarkets: mocks.loadMarkets, fetchBalance: mocks.fetchBalance }) }),
+  getExchangePlugin: () => ({
+    id: 'bitget',
+    createClient: async () => {
+      const client = { id: 'bitget', options: { sandboxMode: false },
+        loadMarkets: mocks.loadMarkets, fetchBalance: mocks.fetchBalance, setSandboxMode: mocks.sandbox }
+      mocks.sandbox.mockImplementation((enabled: boolean) => { client.options.sandboxMode = enabled })
+      return client
+    },
+  }),
 }))
 vi.mock('@/utils/encryption', () => ({ encrypt: async (value: string) => `encrypted:${value}` }))
 vi.mock('@/lib/subscriptions', () => ({ resolveBotLimit: async () => ({ limit: null }) }))
@@ -28,10 +35,11 @@ import { POST as rotate } from '@/app/api/bots/[id]/webhook-secret/route'
 import { validateAndStoreCredentials } from '@/app/api/_middleware/exchange'
 
 function query(result: unknown) {
-  const builder = { select: vi.fn(), eq: vi.fn(), single: vi.fn(), insert: vi.fn(), update: vi.fn(),
+  const builder = { select: vi.fn(), eq: vi.fn(), single: vi.fn(), maybeSingle: vi.fn(), insert: vi.fn(), update: vi.fn(),
     then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve) }
   for (const method of ['select', 'eq', 'insert', 'update'] as const) builder[method].mockReturnValue(builder)
   builder.single.mockResolvedValue(result)
+  builder.maybeSingle.mockResolvedValue(result)
   return builder
 }
 let ownerQuery: ReturnType<typeof query>
@@ -42,19 +50,22 @@ const request = (body = {}) => new NextRequest('http://localhost/api/bots', {
 })
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
+  vi.stubEnv('TRADING_MODE', 'live') // All exchange calls are mocked in this file.
   mocks.cookie.auth.getUser.mockResolvedValue({ data: { user: { id: 'owner' } }, error: null })
-  ownerQuery = query({ data: { id: 'bot-id', user_id: 'owner' }, error: null })
+  ownerQuery = query({ data: { id: 'bot-id', user_id: 'owner', exchange: 'bitget', pair: 'BTC/USDT', mode: 'live' }, error: null })
   writeQuery = query({ data: { id: 'bot-id' }, error: null })
   mocks.cookie.from.mockReturnValue(ownerQuery)
   mocks.service.from.mockReturnValue(writeQuery)
   mocks.createService.mockReturnValue(mocks.service)
 })
 
+afterEach(() => vi.unstubAllEnvs())
+
 describe('service-only bot credential writes', () => {
   it('creates with the authenticated owner and encrypted credentials via service client', async () => {
     const response = await createBot(request({ name: 'bot', exchange: 'bitget', pair: 'BTC/USDT',
-      user_id: 'attacker', api_key: 'dummy-key', api_secret: 'dummy-secret', password: 'dummy-password' }))
+      mode: 'live', user_id: 'attacker', api_key: 'dummy-key', api_secret: 'dummy-secret', password: 'dummy-password' }))
     expect(response.status).toBe(201)
     expect(writeQuery.insert).toHaveBeenCalledWith(expect.objectContaining({ user_id: 'owner',
       api_secret: 'encrypted:dummy-secret', password: 'encrypted:dummy-password',
@@ -135,5 +146,58 @@ describe('bot order-size request validation', () => {
       const write = action === 'create' ? writeQuery.insert : writeQuery.update
       expect(write.mock.calls[0][0].max_position_size).toBe(action === 'create' ? 0.01 : undefined)
     })
+  })
+})
+
+describe('B10 bot creation modes', () => {
+  const settings = { name: 'Mode test', exchange: 'bitget', pair: 'BTC/USDT' }
+  it('defaults to paper, discards credentials and never validates against an exchange', async () => {
+    const response = await createBot(request({ ...settings, api_key: 'unused', api_secret: 'unused' }))
+    expect(response.status).toBe(201)
+    expect(writeQuery.insert).toHaveBeenCalledWith(expect.objectContaining({ mode: 'paper', api_key: '', api_secret: '' }))
+    expect(mocks.loadMarkets).not.toHaveBeenCalled()
+  })
+  it.each(['testnet', 'live', 'unknown'])('rejects invalid or unconfigured %s before writing', async mode => {
+    expect((await createBot(request({ ...settings, mode }))).status).toBe(400)
+    expect(writeQuery.insert).not.toHaveBeenCalled()
+    expect(mocks.loadMarkets).not.toHaveBeenCalled()
+  })
+  const credentialFields = { api_key: 'dummy-key', api_secret: 'dummy-secret', password: 'dummy-password' }
+
+  it('validates live credentials before writing, with no sandbox switch', async () => {
+    expect((await createBot(request({ ...settings, ...credentialFields, mode: 'live' }))).status).toBe(201)
+    expect(mocks.fetchBalance.mock.invocationCallOrder[0]).toBeLessThan(writeQuery.insert.mock.invocationCallOrder[0])
+    expect(mocks.sandbox).not.toHaveBeenCalled()
+    expect(writeQuery.insert).toHaveBeenCalledWith(expect.objectContaining({ mode: 'live' }))
+  })
+
+  it('rejects a live credential failure without creating a bot or leaking the exchange error', async () => {
+    mocks.fetchBalance.mockRejectedValue(new Error('sensitive exchange detail'))
+    const response = await createBot(request({ ...settings, ...credentialFields, mode: 'live' }))
+    expect(response.status).toBe(400)
+    expect(await response.text()).not.toContain('sensitive exchange detail')
+    expect(writeQuery.insert).not.toHaveBeenCalled()
+  })
+
+  it('switches Bitget testnet to sandbox before checking credentials and persists testnet mode', async () => {
+    const response = await createBot(request({ ...settings, ...credentialFields, mode: 'testnet', pair: 'BTC/USDT:USDT' }))
+    expect(response.status).toBe(201)
+    expect(mocks.sandbox).toHaveBeenCalledWith(true)
+    expect(mocks.sandbox.mock.invocationCallOrder[0]).toBeLessThan(mocks.loadMarkets.mock.invocationCallOrder[0])
+    expect(mocks.fetchBalance).toHaveBeenCalledWith({ type: 'swap' })
+    expect(writeQuery.insert).toHaveBeenCalledWith(expect.objectContaining({ mode: 'testnet' }))
+  })
+
+  it('rejects Bitget testnet spot and live validation when the server is paper-only', async () => {
+    expect((await createBot(request({ ...settings, ...credentialFields, mode: 'testnet' }))).status).toBe(400)
+    vi.stubEnv('TRADING_MODE', 'paper')
+    expect((await createBot(request({ ...settings, ...credentialFields, mode: 'live' }))).status).toBe(400)
+    expect(mocks.loadMarkets).not.toHaveBeenCalled()
+    expect(writeQuery.insert).not.toHaveBeenCalled()
+  })
+
+  it('rejects attempts to mass-assign the mode after creation', async () => {
+    expect((await PUT(request({ mode: 'live' }), props)).status).toBe(400)
+    expect(writeQuery.update).not.toHaveBeenCalled()
   })
 })

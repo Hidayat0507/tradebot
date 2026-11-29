@@ -8,7 +8,7 @@ import type { TradingViewSignal } from '@/types';
 
 const mocks = vi.hoisted(() => ({
   createOrder: vi.fn(), fetchBalance: vi.fn(), fetchTicker: vi.fn(), insert: vi.fn(),
-  single: vi.fn(), from: vi.fn(), botSingle: vi.fn(), select: vi.fn()
+  single: vi.fn(), rpc: vi.fn(), from: vi.fn(), botSingle: vi.fn(), select: vi.fn()
 }));
 vi.mock('ccxt', () => ({ bitget: class {
   id = 'bitget';
@@ -20,11 +20,11 @@ vi.mock('@/app/api/_middleware/exchange-middleware', async () => {
   const ccxt = await import('ccxt');
   return { createExchangeClient: vi.fn(() => new ccxt.bitget()), validateMarket: vi.fn(() => true) };
 });
-vi.mock('@supabase/supabase-js', () => ({ createClient: vi.fn(() => ({ from: mocks.from })) }));
+vi.mock('@supabase/supabase-js', () => ({ createClient: vi.fn(() => ({ from: mocks.from, rpc: mocks.rpc })) }));
 
 vi.mock('@/utils/supabase/server', () => ({
-  createClient: vi.fn(() => ({ from: mocks.from })),
-  createServiceClient: vi.fn(() => ({ from: mocks.from }))
+  createClient: vi.fn(() => ({ from: mocks.from, rpc: mocks.rpc })),
+  createServiceClient: vi.fn(() => ({ from: mocks.from, rpc: mocks.rpc }))
 }));
 
 const bot: BotData = { id: 'bot', name: 'test', user_id: 'user', exchange: 'bitget',
@@ -50,9 +50,11 @@ describe('webhook server order safety', () => {
     query.limit.mockReturnValue(query);
     mocks.select.mockReturnValue(query);
     mocks.botSingle.mockResolvedValue({ data: { ...bot, enabled: true, max_position_size: 0.01 }, error: null });
-    mocks.from.mockReturnValue({ insert: mocks.insert, select: mocks.select });
+    mocks.from.mockImplementation((table: string) => table === 'logs'
+      ? { insert: () => ({ abortSignal: async () => ({ error: null }) }) } : { insert: mocks.insert, select: mocks.select });
     mocks.insert.mockReturnValue({ select: () => ({ single: mocks.single }) });
-    mocks.single.mockResolvedValue({ data: { id: 'trade' }, error: null });
+    mocks.single.mockResolvedValue({ data: { id: 'trade', external_id: 'mock' }, error: null });
+    mocks.rpc.mockResolvedValue({ data: [{ id: 'paper-fill', external_id: 'paper-mock' }], error: null });
   });
   it('caps oversized alert amounts by USD notional', async () => {
     await run({ ...signal, amount: 100000 }, { ...bot, order_size: 100 });
@@ -114,7 +116,7 @@ describe('webhook server order safety', () => {
     await run({ ...signal, amount: 0.5, price: 100 }, mode === 'bot' ? { ...bot, mode: 'paper' } : bot);
     expect(mocks.fetchBalance).not.toHaveBeenCalled();
     expect(mocks.createOrder).not.toHaveBeenCalled();
-    expect(mocks.insert.mock.calls[0][0].external_id).toMatch(/^paper-/);
+    expect(mocks.rpc.mock.calls[0][1].p_external_id).toMatch(/^paper-/);
   });
   const post = (alert = signal) => POST(new NextRequest('http://localhost/api/webhook', {
     method: 'POST', body: JSON.stringify({ ...alert, secret: 'fake' })

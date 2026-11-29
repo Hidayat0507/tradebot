@@ -84,6 +84,7 @@ export default function TradesTable({ trades, isLoading, onRefresh, error }: Tra
       <div className="flex flex-col sm:flex-row justify-between gap-2">
         <div className="relative w-full sm:w-64">
           <Input
+            aria-label="Filter trades"
             placeholder="Filter trades..."
             value={filterText}
             onChange={(e) => { setFilterText(e.target.value); setPage(1) }}

@@ -16,3 +16,11 @@ HL_TESTNET_WALLET=0xMain HL_TESTNET_PRIVATE_KEY=0xAgent TESTNET_E2E_BOT_ID=... T
 NEXT_PUBLIC_SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... npx tsx scripts/testnet-e2e.ts
 ```
 Skips (exit 0) without creds.
+
+## Creating a testnet bot
+
+Choose **Testnet** in the create-bot wizard or submit `mode: "testnet"` to
+`POST /api/bots`. Enter the Hyperliquid Testnet wallet address and agent private
+key, or a Bitget Demo Trading key, secret and passphrase with a swap or futures
+pair. The credential check switches the client to sandbox before reading
+markets or balances. Trading mode is set at creation.

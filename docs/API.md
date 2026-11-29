@@ -13,7 +13,6 @@ This document provides comprehensive documentation for the Trading Bot API, whic
   - [Example Requests](#example-requests)
   - [Response Format](#response-format)
   - [Error Handling](#error-handling)
-- [Status API](#status-api)
 - [TradingView Integration](#tradingview-integration)
 - [Market Data Caching](#market-data-caching)
 - [Best Practices](#best-practices)
@@ -45,11 +44,11 @@ All requests to the webhook API must include the bot's webhook secret for authen
 
 ### Trade Size Parameters
 
-You must specify one of the following parameters to determine the size of your trade:
+Specify a size with one of the following parameters, or use the bot’s default order size:
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `order_size` | number | Percentage of available balance to use (25, 50, 75, or 100). If not provided, defaults to the bot's configured order_size or 100% |
+| `order_size` | number | Percentage of available balance to use. If omitted, the bot’s configured default order size applies. |
 | `amount` | number | Direct amount to trade (e.g., 0.001 BTC). Takes precedence over order_size if both are provided |
 
 ### Optional Parameters
@@ -128,19 +127,20 @@ You must specify one of the following parameters to determine the size of your t
 ```json
 {
   "success": true,
-  "trade": {
-    "id": "123456",
-    "user_id": "user_123",
-    "ts": "{{timenow}}",
-  "alert_id": "{{strategy.order.id}}-{{timenow}}-{{strategy.order.action}}",
-  "bot_id": "1F3D1863",
-    "external_id": "exchange_order_id_123",
-    "symbol": "BTC/USDC:USDC",
-    "side": "buy",
-    "status": "filled",
-    "size": 0.001,
-    "price": 65000,
-    "pnl": null
+  "data": {
+    "success": true,
+    "trade": {
+      "id": "123456",
+      "user_id": "user_123",
+      "bot_id": "1F3D1863",
+      "external_id": "exchange_order_id_123",
+      "symbol": "BTC/USDC:USDC",
+      "side": "buy",
+      "status": "filled",
+      "size": 0.001,
+      "price": 65000,
+      "pnl": null
+    }
   }
 }
 ```
@@ -175,6 +175,14 @@ The API returns appropriate HTTP status codes along with error messages in the r
 }
 ```
 
+**Duplicate Alert (409):**
+```json
+{
+  "success": false,
+  "error": "Duplicate alert"
+}
+```
+
 **Market Error (400):**
 ```json
 {
@@ -188,26 +196,6 @@ The API returns appropriate HTTP status codes along with error messages in the r
 {
   "success": false,
   "error": "Failed to execute trade: hyperliquid {\"status\":\"ok\",\"response\":{\"type\":\"order\",\"data\":{\"statuses\":[{\"error\":\"Order has zero size.\"}]}}}"
-}
-```
-
-## Status API
-
-The Status API allows you to check if the server is in simulation mode.
-
-### Endpoint
-
-```
-GET /api/webhook/status
-```
-
-### Response Format
-
-```json
-{
-  "status": "ok",
-  "simulation_mode": false,
-  "server_time": "2023-03-05T08:55:53.008Z"
 }
 ```
 
@@ -261,7 +249,6 @@ This means that multiple trades executed within these time windows will use the 
 
 6. **Use Order Size Wisely**: Start with smaller order sizes (25% or 50%) when testing new strategies
 
-7. **Check Status Endpoint**: Verify if the server is in simulation mode before executing important trades
 
 
 
@@ -279,3 +266,21 @@ persist a trade with a `paper-` external ID. Setting the persisted `bots.mode` t
 selects simulation, even when `TRADING_MODE=live`. Apply the bot trading mode
 migration before using this endpoint; existing bots default to `live`. For strategies that can emit multiple identical orders in one
 second, generate a distinct event nonce instead of the example composed alert ID.
+
+### Bot creation and paper balances
+
+`POST /api/bots` accepts `mode` of `paper` (the default), `testnet`, or
+`live`. Paper creation ignores exchange credentials. Testnet and live
+creation validate credentials before saving the bot. Set a bot's trading mode
+at creation. The settings update endpoint rejects attempts to change it.
+
+Paper fills are long-only, including on perpetual pairs. A SELL on a flat
+position returns HTTP 400 and creates no trade. A SELL larger than the position
+fills the held quantity using FIFO cost basis. The successful response includes
+`data.paperFill` with `requestedQuantity`, `filledQuantity`, and `clamped: true`.
+Spot and perpetual symbols remain distinct when checking the alert against the
+configured bot pair.
+
+Assets shows the open paper position for the configured pair, valued using the
+last simulated fill where the quote is USD, USDC, or USDT. The paper ledger has no
+starting cash balance and uses no exchange prices or credentials.

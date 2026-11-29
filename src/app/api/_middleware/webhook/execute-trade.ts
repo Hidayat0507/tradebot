@@ -1,8 +1,9 @@
-import { assertTestnetClient } from '@/lib/exchanges/testnet';
+import { assertTestnetClient, TestnetGuardError } from '@/lib/exchanges/testnet';
+import { isPaperMode, type BotMode } from '@/lib/bot-config';
+export { isPaperMode };
 import { createHash } from 'crypto';
 import type { TradingViewSignal } from '@/types';
 import { ApiError } from '../api-handler';
-import { logger, normalizeError } from '@/lib/logging';
 import type { ExchangeClient, OrderResult } from '@/types/exchange';
 
 export interface BotData {
@@ -15,19 +16,12 @@ export interface BotData {
   pair: string;
   order_size?: number;
   max_position_size?: number;
-  mode?: 'paper' | 'live' | 'testnet';
+  mode?: BotMode;
   name: string;
   password?: string;
 }
 
-export function isPaperMode(bot: BotData): boolean {
-  return bot.mode === 'paper' || process.env.TRADING_MODE === 'paper';
-}
-
 export function validateOrderSafety(alert: TradingViewSignal, bot: BotData): void {
-  if (!bot.pair || alert.symbol !== bot.pair) {
-    throw new ApiError('Alert symbol must match the configured bot pair', 400);
-  }
   if (bot.max_position_size !== undefined &&
     (!Number.isFinite(bot.max_position_size) || bot.max_position_size <= 0)) {
     throw new ApiError('Invalid maximum position size in base currency', 400);
@@ -126,10 +120,8 @@ export async function executeTrade(
       });
     return { order, calculatedAmount: amount };
   } catch (error: unknown) {
-    const normalizedError = normalizeError(error);
-    logger.error('Failed to execute trade', normalizedError, { symbol: alert.symbol, action: alert.action });
-    if (error instanceof ApiError) throw error;
-    throw new ApiError(`Failed to execute trade: ${normalizedError.message}`, 500);
+    if (error instanceof ApiError || error instanceof TestnetGuardError) throw error;
+    throw new ApiError('Failed to execute trade', 500);
   }
 }
 

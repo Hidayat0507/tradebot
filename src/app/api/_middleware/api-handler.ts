@@ -4,7 +4,7 @@ import type { SupportedExchange } from '@/lib/database/schema';
 export const runtime = 'nodejs';
 import { logger, normalizeError } from '@/lib/logging';
 import { listEnabledExchanges } from '@/lib/exchanges/registry';
-import { ORDER_SIZE } from '@/lib/bot-config';
+import { BOT_NAME_MAX_LENGTH, ORDER_SIZE, STOP_LOSS } from '@/lib/bot-config';
 
 export class ApiError extends Error {
   constructor(
@@ -15,6 +15,20 @@ export class ApiError extends Error {
     super(message);
     this.name = 'ApiError';
   }
+}
+
+/** Read an object without returning parser diagnostics to the caller. */
+export async function parseJsonObject(request: NextRequest): Promise<Record<string, unknown>> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    throw new ApiError('Invalid JSON body', 400);
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new ApiError('Invalid JSON body', 400);
+  }
+  return body as Record<string, unknown>;
 }
 
 /**
@@ -69,7 +83,7 @@ export async function getAuthenticatedUser(request: NextRequest) {
 /**
  * Get resource with ownership check
  */
-export async function getResourceWithOwnership(
+export async function getResourceWithOwnership<Row extends object = Record<string, unknown>>(
   request: NextRequest,
   table: string,
   id: string,
@@ -82,7 +96,7 @@ export async function getResourceWithOwnership(
     .select(fields)
     .eq('id', id)
     .eq('user_id', user.id)
-    .single();
+    .single<Row>();
   
   if (error || !data) {
     const resourceName = table.charAt(0).toUpperCase() + table.slice(1, -1); // Convert 'bots' to 'Bot'
@@ -92,15 +106,17 @@ export async function getResourceWithOwnership(
   return { resource: data, user, supabase };
 }
 
+export const BOT_RESPONSE_FIELDS = 'id, user_id, name, exchange, pair, max_position_size, stoploss_percentage, enabled, mode, created_at, updated_at';
+
 /**
  * Get bot with ownership check
  */
-export async function getBotWithOwnership(
+export async function getBotWithOwnership<Bot extends object = { id: string }>(
   request: NextRequest,
   botId: string,
-  fields: string = '*'
+  fields: string = 'id'
 ) {
-  const { resource: bot, user, supabase } = await getResourceWithOwnership(
+  const { resource: bot, user, supabase } = await getResourceWithOwnership<Bot>(
     request, 
     'bots', 
     botId, 
@@ -126,13 +142,21 @@ export function validateBotOrderSize(data: { max_position_size?: unknown }) {
   }
 }
 
-export function validateBotData(data: Record<string, unknown>) {
+export function validateBotData(data: Record<string, unknown>, { partial = false } = {}) {
   validateBotOrderSize(data);
 
   validateFields(
     data,
-    ['name', 'exchange', 'pair'],
+    partial ? [] : ['name', 'exchange', 'pair'],
     {
+      name: (value) =>
+        (typeof value === 'string' && value.trim().length > 0 && value.length <= BOT_NAME_MAX_LENGTH) ||
+        `Bot name must contain 1 to ${BOT_NAME_MAX_LENGTH} characters`,
+      pair: (value) => (typeof value === 'string' && value.trim().length > 0) || 'Trading pair is required',
+      stoploss_percentage: (value) =>
+        value === null ||
+        (typeof value === 'number' && Number.isFinite(value) && value >= STOP_LOSS.min && value <= STOP_LOSS.max) ||
+        `Stop-loss must be a number between ${STOP_LOSS.min} and ${STOP_LOSS.max}%`,
       exchange: (value) => {
         if (typeof value !== 'string') return 'Invalid exchange selection'
         const normalized = value.toLowerCase() as SupportedExchange

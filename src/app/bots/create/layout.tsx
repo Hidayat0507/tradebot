@@ -1,9 +1,8 @@
-'use client'
+import type { Metadata } from 'next'
+import type { ReactNode } from 'react'
 
-export default function BotCreateLayout({
-  children,
-}: {
-  children: React.ReactNode
-}) {
+export const metadata: Metadata = { title: 'Create bot' }
+
+export default function Layout({ children }: { children: ReactNode }) {
   return children
 }

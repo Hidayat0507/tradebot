@@ -29,6 +29,7 @@ export async function DELETE(
 
     return NextResponse.json({ success: true })
   } catch (error: any) {
+    if (error instanceof ApiError) return NextResponse.json({ error: error.message }, { status: error.statusCode })
     console.error('Admin subscription delete error:', error)
     return NextResponse.json(
       { error: error.message || 'Failed to delete subscription' },

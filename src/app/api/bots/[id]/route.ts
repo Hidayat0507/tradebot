@@ -6,17 +6,12 @@ import {
   handleApiError,
   successResponse,
   ApiError,
-  validateFields,
-  validateBotOrderSize
+  parseJsonObject,
+  validateBotData,
+  BOT_RESPONSE_FIELDS
 } from '@/app/api/_middleware/api-handler'
 import { encrypt } from '@/utils/encryption'
 import { logger, normalizeError } from '@/lib/logging'
-import { listEnabledExchanges } from '@/lib/exchanges/registry'
-import type { SupportedExchange } from '@/lib/database/schema'
-
-const enabledExchangeSet = new Set<SupportedExchange>(
-  listEnabledExchanges().map((plugin) => plugin.id)
-)
 
 // GET /api/bots/[id] - Get a specific bot's details
 export async function GET(
@@ -25,8 +20,11 @@ export async function GET(
 ) {
   try {
     const { id } = await props.params;
-    const { bot } = await getBotWithOwnership(request, id)
-    return successResponse(bot)
+    const { bot } = await getBotWithOwnership<Record<string, unknown> & { webhook_secret: string | null }>(
+      request, id, `${BOT_RESPONSE_FIELDS}, webhook_secret`
+    )
+    const { webhook_secret, ...settings } = bot
+    return successResponse({ ...settings, has_webhook_secret: Boolean(webhook_secret) })
   } catch (error) {
     return handleApiError(error)
   }
@@ -39,28 +37,11 @@ export async function PUT(
 ) {
   try {
     const { id } = await props.params;
-    const { bot: _bot, user } = await getBotWithOwnership(request, id)
-    const body = await request.json() as BotFormData
-    
-    // Validate update data
-    validateBotOrderSize(body)
-    if (body.exchange) {
-      validateFields(
-        body,
-        [],
-        {
-          exchange: (value: unknown) => {
-            if (typeof value !== 'string') {
-              return 'Invalid exchange selection'
-            }
-            const normalized = value.toLowerCase() as SupportedExchange
-            return enabledExchangeSet.has(normalized)
-              ? true
-              : `Invalid exchange. Must be one of ${Array.from(enabledExchangeSet).join(', ')}`
-          }
-        }
-      )
-    }
+    const { user } = await getBotWithOwnership(request, id)
+    const payload = await parseJsonObject(request)
+    if ('mode' in payload) throw new ApiError('Trading mode can only be set when creating a bot', 400)
+    validateBotData(payload, { partial: true })
+    const body = payload as Partial<BotFormData>
 
     // Prepare update data
     // Service writes bypass RLS: never copy arbitrary request fields (id/user_id).
@@ -97,7 +78,7 @@ export async function PUT(
       .update(updateData)
       .eq('id', id)
       .eq('user_id', user.id)
-      .select()
+      .select(BOT_RESPONSE_FIELDS)
       .single()
 
     if (error) {

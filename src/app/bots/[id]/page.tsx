@@ -1,10 +1,9 @@
 'use client'
 
-import { friendlyError } from '@/lib/friendly-error'
+import { friendlyError, requestFailure } from '@/lib/friendly-error'
 import { botStatusLabel } from '@/lib/format'
 import { useState, useEffect } from 'react'
 import { useParams } from "next/navigation"
-import { createClient } from '@/utils/supabase/client'
 import { Card } from "@/components/ui/card"
 import { WebhookSecretSection } from '@/components/bot/WebhookSecretSection';
 import { WebhookExample } from '@/components/bot/WebhookExample'
@@ -24,7 +23,7 @@ type Bot = {
   enabled: boolean
   created_at: string
   updated_at: string
-  webhook_secret: string
+  has_webhook_secret: boolean
 }
 
 export default function BotDetailsPage() {
@@ -33,32 +32,31 @@ export default function BotDetailsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [freshSecret, setFreshSecret] = useState<string | null>(null)
-  const supabase = createClient()
 
   useEffect(() => {
-    const loadBot = async () => {
+    const controller = new AbortController()
+
+    async function loadBot() {
       try {
+        setLoading(true)
         setError(null)
-        const { data, error: loadError } = await supabase
-          .from('bots')
-          .select('id, user_id, name, exchange, pair, max_position_size, stoploss_percentage, enabled, mode, webhook_secret, created_at, updated_at')
-          .eq('id', params.id)
-          .single()
-
-        if (loadError) {
-          throw loadError
-        }
-
-        setBot(data)
+        setFreshSecret(null)
+        const response = await fetch(`/api/bots/${encodeURIComponent(params.id)}`, { signal: controller.signal })
+        if (!response.ok) throw requestFailure(response.status)
+        const result: { data: Bot } = await response.json()
+        if (!controller.signal.aborted) setBot(result.data)
       } catch (err: unknown) {
-        const message = friendlyError(err, 'We could not load this bot. Refresh the page and try again.')
-        setError(message)
+        if (controller.signal.aborted) return
+        setBot(null)
+        setError(friendlyError(err, 'We could not load this bot. Refresh the page and try again.'))
       } finally {
-        setLoading(false)
+        if (!controller.signal.aborted) setLoading(false)
       }
     }
-    loadBot()
-  }, [params.id, supabase])
+
+    void loadBot()
+    return () => controller.abort()
+  }, [params.id])
 
   if (loading) {
     return (
@@ -84,14 +82,14 @@ export default function BotDetailsPage() {
     )
   }
 
-  const secretState = secretDisplay(bot.webhook_secret, freshSecret)
+  const secretState = secretDisplay(bot.has_webhook_secret, freshSecret)
 
   return (
     <div className="page-background">
       <div className="page-container">
         <div className="page-content">
           <div className="mb-8">
-            <h1 className="page-title font-bold text-3xl text-gray-900 dark:text-white flex items-center gap-3">{bot.name} <ModeBadge mode={modeOf(bot)} /></h1>
+            <h1 className="page-title font-bold text-3xl text-gray-900 dark:text-white flex flex-wrap items-center gap-3"><span className="min-w-0 break-words">{bot.name}</span> <ModeBadge mode={modeOf(bot)} /></h1>
             <p className="page-subtitle text-lg text-gray-500 dark:text-gray-300">
               Manage your bot settings and view webhook configuration.
             </p>
@@ -103,27 +101,27 @@ export default function BotDetailsPage() {
             </div>
           )}
 
-          <div className="grid gap-6">
-            <Card className="p-6 bg-white dark:bg-gray-900">
+          <div className="grid grid-cols-1 gap-6">
+            <Card className="p-4 sm:p-6 bg-white dark:bg-gray-900">
               <h2 className="text-xl font-semibold mb-4 text-gray-900 dark:text-white">Bot Configuration</h2>
               <div className="grid gap-4">
-                <div className="flex justify-between items-center py-2 border-b border-gray-100 dark:border-gray-800">
+                <div className="flex justify-between items-center gap-2 py-2 border-b border-gray-100 dark:border-gray-800">
                   <span className="text-gray-600 dark:text-gray-300">Bot ID</span>
-                  <span className="font-medium text-gray-900 dark:text-white">{bot.id}</span>
+                  <span className="min-w-0 break-all text-right font-medium text-gray-900 dark:text-white">{bot.id}</span>
                 </div>
-                <div className="flex justify-between items-center py-2 border-b border-gray-100 dark:border-gray-800">
+                <div className="flex justify-between items-center gap-2 py-2 border-b border-gray-100 dark:border-gray-800">
                   <span className="text-gray-600 dark:text-gray-300">Trading Pair</span>
-                  <span className="font-medium text-gray-900 dark:text-white">{bot.pair}</span>
+                  <span className="min-w-0 break-all text-right font-medium text-gray-900 dark:text-white">{bot.pair}</span>
                 </div>
-                <div className="flex justify-between items-center py-2 border-b border-gray-100 dark:border-gray-800">
+                <div className="flex justify-between items-center gap-2 py-2 border-b border-gray-100 dark:border-gray-800">
                   <span className="text-gray-600 dark:text-gray-300">Mode</span>
                   <ModeBadge mode={modeOf(bot)} />
                 </div>
-                <div className="flex justify-between items-center py-2 border-b border-gray-100 dark:border-gray-800">
+                <div className="flex justify-between items-center gap-2 py-2 border-b border-gray-100 dark:border-gray-800">
                   <span className="text-gray-600 dark:text-gray-300" title={ORDER_SIZE.help}>{ORDER_SIZE.label}</span>
                   <span className="font-medium text-gray-900 dark:text-white">{formatOrderSizePct(bot.max_position_size)}</span>
                 </div>
-                <div className="flex justify-between items-center py-2">
+                <div className="flex justify-between items-center gap-2 py-2">
                   <span className="text-gray-600 dark:text-gray-300">Status</span>
                   <span className={`px-2 py-1 text-sm font-medium rounded-full ${
                     bot.enabled
@@ -136,7 +134,7 @@ export default function BotDetailsPage() {
               </div>
             </Card>
 
-            <Card className="p-6 bg-white dark:bg-gray-900">
+            <Card className="p-4 sm:p-6 bg-white dark:bg-gray-900">
               <h2 className="text-xl font-semibold mb-4 text-gray-900 dark:text-white">Webhook Configuration</h2>
               <WebhookExample botId={bot.id} pair={bot.pair} secret={secretState.kind === 'fresh' ? secretForExample(secretState) : undefined} />
             </Card>

@@ -1,7 +1,8 @@
 'use client'
 import { friendlyError, requestFailure } from '@/lib/friendly-error'
 import { formatBotUsage } from '@/lib/format'
-import { ORDER_SIZE } from '@/lib/bot-config'
+import { botModes, BOT_NAME_MAX_LENGTH, ORDER_SIZE, STOP_LOSS } from '@/lib/bot-config'
+import { credentialIssues } from '@/lib/validations/bot-mode'
 import { WebhookExample } from '@/components/bot/WebhookExample'
 
 import { useForm } from 'react-hook-form'
@@ -40,26 +41,39 @@ const TRADING_PAIRS = [
   'AAVE/USDT',
 ] as const
 
+const modeLabels = { paper: 'Paper', testnet: 'Testnet', live: 'Live' }
+const modeHelp = {
+  paper: 'Simulate fills with no exchange credentials.',
+  testnet: 'Trade with sandbox funds and testnet credentials.',
+  live: 'Trade with real funds using live exchange credentials.',
+}
+const hyperliquidPairs = ['BTC/USDC:USDC', 'ETH/USDC:USDC', 'SOL/USDC:USDC', 'DOGE/USDC:USDC']
+const bitgetTestnetPairs = TRADING_PAIRS.map(pair => `${pair}:USDT`)
+
+function pairsFor(exchange: 'bitget' | 'hyperliquid', mode: CreateBotFormValues['mode']) {
+  if (exchange === 'hyperliquid') return hyperliquidPairs
+  return mode === 'testnet' ? bitgetTestnetPairs : TRADING_PAIRS
+}
+
 const createBotFormSchema = z.object({
-  name: z.string().min(3, 'Bot name must be at least 3 characters'),
+  name: z.string().trim().min(3, 'Bot name must be at least 3 characters')
+    .max(BOT_NAME_MAX_LENGTH, `Bot name can contain at most ${BOT_NAME_MAX_LENGTH} characters`),
+  mode: z.enum(botModes),
   exchange: z.enum(['hyperliquid', 'bitget'] as const),
   pair: z.string().min(1, 'Trading pair is required'),
   max_position_size: z.number({ invalid_type_error: 'Enter a percentage' })
     .min(ORDER_SIZE.min, `Order size must be at least ${ORDER_SIZE.min}%`)
     .max(ORDER_SIZE.max, `Order size cannot exceed ${ORDER_SIZE.max}% of balance`),
   stoploss_percentage: z.number()
-    .min(0.1, 'Stoploss must be at least 0.1%')
-    .max(50, 'Stoploss must be less than 50%')
+    .min(STOP_LOSS.min, `Stoploss must be at least ${STOP_LOSS.min}%`)
+    .max(STOP_LOSS.max, `Stoploss must be at most ${STOP_LOSS.max}%`)
     .optional(),
-  api_key: z.string().min(1, 'API Key is required'),
+  api_key: z.string().optional(),
   api_secret: z.string().optional(),
   password: z.string().optional(),
 }).superRefine((values, ctx) => {
-  if (values.exchange === 'bitget' && !values.api_secret?.trim()) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['api_secret'], message: 'API Secret is required for Bitget' })
-  }
-  if (values.exchange === 'bitget' && !values.password?.trim()) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: 'API passphrase is required for Bitget' })
+  for (const { field, message } of credentialIssues(values)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message })
   }
 })
 
@@ -71,8 +85,6 @@ export function CreateBotForm() {
   const [error, setError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [success, setSuccess] = useState<string | null>(null)
-  const [validationError, setValidationError] = useState<string | null>(null)
-  const [validationSuccess, setValidationSuccess] = useState<string | null>(null)
   const [showApiSecret, setShowApiSecret] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [botLimit, setBotLimit] = useState<number | null>(null)
@@ -90,12 +102,22 @@ export function CreateBotForm() {
       pair: 'BTC/USDT',
       max_position_size: ORDER_SIZE.default,
       exchange: 'bitget',
+      mode: 'paper',
       api_key: '',
       api_secret: '',
       password: '',
     },
   })
-  const isHyperliquid = form.watch('exchange') === 'hyperliquid'
+  const exchange = form.watch('exchange')
+  const mode = form.watch('mode')
+  const isHyperliquid = exchange === 'hyperliquid'
+
+  function syncPair(nextExchange: CreateBotFormValues['exchange'], nextMode: CreateBotFormValues['mode']) {
+    const pairs = pairsFor(nextExchange, nextMode)
+    if (!pairs.some(pair => pair === form.getValues('pair'))) {
+      form.setValue('pair', pairs[0], { shouldValidate: true })
+    }
+  }
 
   useEffect(() => {
     async function loadUsage() {
@@ -136,7 +158,7 @@ export function CreateBotForm() {
 
   async function nextStep() {
     const fields: (keyof CreateBotFormValues)[] = step === 1
-      ? ['name', 'exchange', 'pair'] : ['max_position_size', 'stoploss_percentage']
+      ? ['name', 'exchange', 'pair', 'mode'] : ['max_position_size', 'stoploss_percentage']
     if (await form.trigger(fields, { shouldFocus: true })) setStep(current => Math.min(3, current + 1))
   }
 
@@ -145,22 +167,12 @@ export function CreateBotForm() {
       setIsSubmitting(true)
       setError(null)
       setSuccess(null)
-      setValidationError(null)
-      setValidationSuccess(null)
       setGeneratedWebhookSecret(null)
       setSecretCopyStatus(null)
 
       const { data: { user }, error: authError } = await supabase.auth.getUser()
       if (authError) throw new Error('Authentication failed: Please log in again')
       if (!user) {
-        setError('Please sign in to create a bot.')
-        router.push('/auth?next=/bots/create')
-        return
-      }
-
-      const userId = user.id
-
-      if (!userId) {
         setError('Please sign in to create a bot.')
         router.push('/auth?next=/bots/create')
         return
@@ -179,55 +191,16 @@ export function CreateBotForm() {
       })
       const creation = await creationResponse.json()
       if (!creationResponse.ok || !creation.success) {
-        throw requestFailure(creationResponse.status)
-      }
-      const botId = creation.data.id
-      const webhookSecretPlaintext = creation.data.webhook_secret
-
-      // Step 2: Validate exchange credentials
-      const requestBody = {
-        botId: botId,
-        exchange: values.exchange,
-        apiKey: values.api_key,
-        apiSecret: values.api_secret,
-        password: values.exchange === 'bitget' ? values.password : undefined,
-      }
-
-      const response = await fetch('/api/exchange/validate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody),
-      })
-
-      
-      try {
-        const data = await response.json()
-
-        if (!response.ok) {
-          // If validation fails, delete the bot we just created
-          await supabase.from('bots').delete().eq('id', botId)
-          
-          setValidationError(friendlyError(requestFailure(response.status), 'We could not connect your exchange. Check the key, secret, permissions and passphrase, then try again.'))
-          setValidationSuccess(null)
-          setIsSubmitting(false)
+        if (creationResponse.status === 400 && values.mode !== 'paper') {
+          setError(`We could not validate your ${modeLabels[values.mode]} credentials. Check the key, secret and exchange permissions.`)
           return
         }
-
-        setValidationSuccess('Exchange credentials validated successfully!')
-        setValidationError(null)
-        setSuccess('Bot created successfully! Copy your webhook secret below before leaving this page.')
-        setGeneratedWebhookSecret(webhookSecretPlaintext)
-        setCreatedBot({ id: botId, pair: values.pair, orderSizePct: values.max_position_size })
-        setSecretCopyStatus(null)
-      } catch (error: any) {
-        // If something goes wrong, delete the bot we just created
-        await supabase.from('bots').delete().eq('id', botId)
-        
-        setError(friendlyError(error, 'We could not check your exchange connection. Please try again.'))
-      } finally {
-        setIsSubmitting(false)
+        throw requestFailure(creationResponse.status)
       }
-    } catch (error: any) {
+      setSuccess('Bot created successfully! Copy your webhook secret below before leaving this page.')
+      setGeneratedWebhookSecret(creation.data.webhook_secret)
+      setCreatedBot({ id: creation.data.id, pair: values.pair, orderSizePct: values.max_position_size })
+    } catch (error) {
       setError(friendlyError(error, 'We could not create your bot. Please try again.'))
     } finally {
       setIsSubmitting(false)
@@ -279,38 +252,22 @@ export function CreateBotForm() {
         </Alert>
       ) : null}
 
-      {validationError && (
-        <Alert variant="destructive" className="mb-4">
-          <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Validation Error</AlertTitle>
-          <AlertDescription>{validationError}</AlertDescription>
-        </Alert>
-      )}
-
-      {validationSuccess && (
-        <Alert className="mb-4 border-green-500 text-green-500">
-          <CheckCircle2 className="h-4 w-4" />
-          <AlertTitle>Validation Success</AlertTitle>
-          <AlertDescription>{validationSuccess}</AlertDescription>
-        </Alert>
-      )}
-
       <Form {...form}>
-        <form onSubmit={(event) => {
+        <form noValidate onSubmit={(event) => {
           if (step < 3) { event.preventDefault(); void nextStep(); return }
           void form.handleSubmit(onSubmit, (errors) => {
-            if (errors.name || errors.exchange || errors.pair) setStep(1)
+            if (errors.name || errors.exchange || errors.pair || errors.mode) setStep(1)
             else if (errors.max_position_size || errors.stoploss_percentage) setStep(2)
           })(event)
         }} className="space-y-6">
           <ol aria-label="Create bot progress" className="grid grid-cols-3 gap-2 text-sm">
-            {['Bot basics', 'Risk settings', 'Connect exchange'].map((label, index) => (
+            {['Bot basics', 'Risk settings', mode === 'paper' ? 'Review' : 'Connect exchange'].map((label, index) => (
               <li key={label} aria-current={step === index + 1 ? 'step' : undefined} className={`rounded-lg border p-2 ${step === index + 1 ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'text-gray-500'}`}>
                 {index + 1}. {label}
               </li>
             ))}
           </ol>
-          <fieldset hidden={step !== 1} className="space-y-4">
+          <fieldset hidden={step !== 1} className="min-w-0 space-y-4">
             <legend className="sr-only">Bot basics</legend>
             <div>
               <h3 className="text-lg font-semibold mb-2">1. Bot basics</h3>
@@ -326,8 +283,33 @@ export function CreateBotForm() {
                 <FormItem>
                   <FormLabel>Bot Name</FormLabel>
                   <FormControl>
-                    <Input placeholder="e.g. BTC EMA Cross" {...field} value={field.value || ''} />
+                    <Input maxLength={BOT_NAME_MAX_LENGTH} placeholder="e.g. BTC EMA Cross" {...field} value={field.value || ''} />
                   </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="mode"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Trading Mode</FormLabel>
+                  <FormControl>
+                    <select
+                      {...field}
+                      className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                      onChange={event => {
+                        const nextMode = event.target.value as CreateBotFormValues['mode']
+                        field.onChange(nextMode)
+                        syncPair(exchange, nextMode)
+                      }}
+                    >
+                      {botModes.map(value => <option key={value} value={value}>{modeLabels[value]}</option>)}
+                    </select>
+                  </FormControl>
+                  <FormDescription>{modeHelp[field.value]}</FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
@@ -338,13 +320,16 @@ export function CreateBotForm() {
               name="exchange"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Exchange</FormLabel>
+                  <FormLabel id="create-bot-exchange-label">Exchange</FormLabel>
                   <Select
-                    onValueChange={field.onChange}
+                    onValueChange={(value: CreateBotFormValues['exchange']) => {
+                      field.onChange(value)
+                      syncPair(value, mode)
+                    }}
                     value={field.value || ''}
                   >
                     <FormControl>
-                      <SelectTrigger>
+                      <SelectTrigger aria-labelledby="create-bot-exchange-label" ref={field.ref}>
                         <SelectValue placeholder="Select an exchange" />
                       </SelectTrigger>
                     </FormControl>
@@ -367,30 +352,18 @@ export function CreateBotForm() {
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Trading Pair</FormLabel>
-                  <Select
-                    onValueChange={field.onChange}
-                    value={field.value || ''}
-                  >
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select a trading pair" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {TRADING_PAIRS.map((pair) => (
-                        <SelectItem key={pair} value={pair}>
-                          {pair}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <FormControl>
+                    <select {...field} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+                      {pairsFor(exchange, mode).map(pair => <option key={pair} value={pair}>{pair}</option>)}
+                    </select>
+                  </FormControl>
                   <FormMessage />
                 </FormItem>
               )}
             />
 
           </fieldset>
-          <fieldset hidden={step !== 2} className="space-y-4">
+          <fieldset hidden={step !== 2} className="min-w-0 space-y-4">
             <legend className="text-lg font-semibold">2. Risk settings</legend>
             <p className="text-sm text-gray-500">Decide how much balance each order can use. Examples below are illustrative, not your account balance.</p>
             <FormField
@@ -449,10 +422,17 @@ export function CreateBotForm() {
             />
 
           </fieldset>
-          <fieldset hidden={step !== 3} className="space-y-4">
-            <legend className="text-lg font-semibold">3. Connect your exchange</legend>
+          <fieldset hidden={step !== 3} className="min-w-0 space-y-4">
+            <legend className="text-lg font-semibold">{mode === 'paper' ? '3. Review your paper bot' : '3. Connect your exchange'}</legend>
+            {mode === 'paper' ? (
+              <p className="text-sm text-muted-foreground">Paper alerts require a price and amount. Activate your bot after creation to accept alerts.</p>
+            ) : <>
             <div className="rounded-lg border border-gray-200 p-4 text-sm text-gray-600 dark:border-gray-700 dark:text-gray-300">
-              {isHyperliquid ? (
+              {mode === 'testnet' ? (
+                <p>{isHyperliquid
+                  ? 'Use your Hyperliquid Testnet wallet address and an agent private key authorized on Testnet.'
+                  : 'Use a Bitget Demo Trading API key, secret and passphrase. Demo trading uses swap or futures pairs.'}</p>
+              ) : isHyperliquid ? (
                 <p>Open the API section in Hyperliquid to create and authorize a dedicated API wallet. Enter your trading account&apos;s public address below and the API wallet&apos;s private key in the next field. <a className="text-blue-500 underline" href="https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint#approve-an-api-wallet" target="_blank" rel="noopener noreferrer">Hyperliquid API wallet guide</a></p>
               ) : (
                 <p>Sign in to Bitget and open API Key Management. Create a system-generated key, save its secret and the passphrase you choose, then enter all three below. Enable Read and Trade permissions for trading; leave Withdraw and Transfer disabled. <a className="text-blue-500 underline" href="https://www.bitget.com/docs/classic/rest-api" target="_blank" rel="noopener noreferrer">Bitget API key guide</a></p>
@@ -487,28 +467,28 @@ export function CreateBotForm() {
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>{isHyperliquid ? 'API wallet private key' : 'API Secret'}</FormLabel>
-                  <FormControl>
-                    <div className="relative">
+                  <div className="relative">
+                    <FormControl>
                       <Input
                         type={showApiSecret ? "text" : "password"}
                         placeholder={isHyperliquid ? 'Your API wallet private key' : 'Your API Secret'}
                         {...field}
                         value={field.value || ''}
                       />
-                      <button
-                        type="button"
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-                        tabIndex={-1}
-                        onClick={() => setShowApiSecret((v) => !v)}
-                        aria-label={showApiSecret ? 'Hide API Secret' : 'Show API Secret'}
-                      >
-                        {showApiSecret ? <EyeOff size={18} /> : <Eye size={18} />}
-                      </button>
-                    </div>
-                  </FormControl>
+                    </FormControl>
+                    <button
+                      type="button"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                      tabIndex={-1}
+                      onClick={() => setShowApiSecret((v) => !v)}
+                      aria-label={showApiSecret ? 'Hide API Secret' : 'Show API Secret'}
+                    >
+                      {showApiSecret ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
                   <FormDescription>
                     {isHyperliquid
-                      ? 'The dedicated API wallet private key used to sign orders (optional for balance-only access).'
+                      ? 'The dedicated API wallet private key used to sign orders.'
                       : 'Your exchange API secret.'}
                   </FormDescription>
                   <FormMessage />
@@ -535,25 +515,25 @@ export function CreateBotForm() {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Password (API Passphrase)</FormLabel>
-                    <FormControl>
-                      <div className="relative">
+                    <div className="relative">
+                      <FormControl>
                         <Input
                           type={showPassword ? "text" : "password"}
                           placeholder="Your Bitget API Passphrase"
                           {...field}
                           value={field.value || ''}
                         />
-                        <button
-                          type="button"
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-                          tabIndex={-1}
-                          onClick={() => setShowPassword((v) => !v)}
-                          aria-label={showPassword ? 'Hide Password' : 'Show Password'}
-                        >
-                          {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                        </button>
-                      </div>
-                    </FormControl>
+                      </FormControl>
+                      <button
+                        type="button"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                        tabIndex={-1}
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide Password' : 'Show Password'}
+                      >
+                        {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                      </button>
+                    </div>
                     <FormDescription>
                       Your Bitget API passphrase (sometimes called password).
                     </FormDescription>
@@ -562,19 +542,18 @@ export function CreateBotForm() {
                 )}
               />
             )}
+            </>}
           </fieldset>
 
           <div className="flex flex-wrap gap-3">
-          {step > 1 && <Button type="button" variant="secondary" disabled={isSubmitting} onClick={() => setStep(step - 1)}>Back</Button>}
-          {step < 3 ? <Button type="button" onClick={() => void nextStep()}>Continue</Button> : <Button
-            type="submit"
-            disabled={
-              isSubmitting ||
-              (botLimit !== null && currentBotCount !== null && currentBotCount >= botLimit)
-            }
-          >
-            {isSubmitting ? 'Creating Bot...' : 'Create Bot'}
-          </Button>}
+            {step > 1 && <Button type="button" variant="secondary" disabled={isSubmitting} onClick={() => setStep(step - 1)}>Back</Button>}
+            <Button
+              type="submit"
+              disabled={step === 3 && (isSubmitting ||
+                (botLimit !== null && currentBotCount !== null && currentBotCount >= botLimit))}
+            >
+              {step < 3 ? 'Continue' : isSubmitting ? 'Creating Bot...' : 'Create Bot'}
+            </Button>
           </div>
         </form>
       </Form>
@@ -594,7 +573,7 @@ export function CreateBotForm() {
             <div className="space-y-3">
               <p>Your webhook secret is shown below and will only be displayed once. Copy it before navigating away.</p>
               <div className="flex flex-wrap items-center gap-2">
-                <code className="rounded bg-muted px-2 py-1 text-sm">{generatedWebhookSecret}</code>
+                <code className="min-w-0 break-all rounded bg-muted px-2 py-1 text-sm">{generatedWebhookSecret}</code>
                 <Button
                   type="button"
                   size="sm"

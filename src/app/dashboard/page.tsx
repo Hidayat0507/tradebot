@@ -44,10 +44,10 @@ export default function DashboardPage() {
   }, [supabase])
   useEffect(() => { void loadBots() }, [loadBots])
 
-  if (error) return <main className="page-container space-y-4"><Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert><Button onClick={loadBots}>Try again</Button></main>
-  if (botNames === null) return <main className="page-container" role="status">Loading your dashboard…</main>
+  if (error) return <div className="page-container space-y-4"><Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert><Button onClick={loadBots}>Try again</Button></div>
+  if (botNames === null) return <div className="page-container" role="status">Loading your dashboard…</div>
   if (botNames.size === 0) return (
-    <main className="page-container">
+    <div className="page-container">
       <EmptyState title="Create your first bot" description="Set up a bot to see your trades, positions and activity here. We will guide you through each step." createBot>
         <ol className="mx-auto mb-6 max-w-md space-y-2 text-left text-sm text-gray-600 dark:text-gray-300">
           <li>1. Choose your exchange and trading pair.</li>
@@ -56,7 +56,7 @@ export default function DashboardPage() {
         </ol>
         <p className="mb-6 text-sm text-gray-500">Your new bot starts paused so you can review it before activating.</p>
       </EmptyState>
-    </main>
+    </div>
   )
   return <DashboardContent botNames={botNames} />
 }
@@ -242,7 +242,7 @@ function DashboardContent({ botNames }: { botNames: Map<string, string> }) {
   ]
 
   return (
-    <main className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-950 px-3 py-4 sm:p-6 md:p-8">
+    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-950 px-3 py-4 sm:p-6 md:p-8">
       <div className="max-w-7xl mx-auto space-y-4 md:space-y-6">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -309,6 +309,6 @@ function DashboardContent({ botNames }: { botNames: Map<string, string> }) {
           {showInsights && <div id="dashboard-insights" className="space-y-4"><TradingInsights trades={split.liveTrades} /><MarketOverview /></div>}
         </section>
       </div>
-    </main>
+    </div>
   )
 }
