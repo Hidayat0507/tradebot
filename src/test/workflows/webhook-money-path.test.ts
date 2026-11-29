@@ -39,6 +39,7 @@ beforeEach(() => {
   }))
   mocks.from.mockImplementation((table: string) => {
     if (table === 'bots') return { select: mocks.selectBot }
+    if (table === 'logs') return { insert: () => ({ abortSignal: async () => ({ error: null }) }) }
     if (table === 'signals') return { insert: mocks.insertSignal }
     throw new Error(`Unexpected table ${table}`)
   })

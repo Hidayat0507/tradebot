@@ -31,7 +31,27 @@ export type LogEntry = {
   timestamp: string
   type: 'info' | 'warning' | 'error' | 'success'
   message: string
-  details?: Record<string, any>
+  details?: Record<string, unknown>
+}
+
+const rejectionLabels: Record<string, string> = {
+  invalid_alert: 'Invalid alert',
+  disabled_bot: 'Bot is stopped',
+  invalid_secret: 'Invalid webhook secret',
+  rate_limit: 'Rate limit reached',
+  duplicate_alert: 'Duplicate alert',
+  invalid_order: 'Invalid order',
+  symbol_mismatch: 'Symbol differs from the bot pair',
+  no_paper_position: 'No paper position to sell',
+}
+
+function describeActivity(details: LogEntry['details']) {
+  if (typeof details?.reason === 'string' && Object.prototype.hasOwnProperty.call(rejectionLabels, details.reason)) {
+    return rejectionLabels[details.reason]
+  }
+  if (typeof details?.requestedQuantity === 'number' && typeof details.filledQuantity === 'number') {
+    return `Requested ${details.requestedQuantity}, filled ${details.filledQuantity}`
+  }
 }
 
 interface LogsTableProps {
@@ -138,7 +158,10 @@ export default function LogsTable({ logs, isLoading, onRefresh, error }: LogsTab
                       {log.type}
                     </span>
                   </TableCell>
-                  <TableCell className="font-mono">{log.message}</TableCell>
+                  <TableCell className="font-mono">
+                    {log.message}
+                    <div className="text-xs text-muted-foreground">{describeActivity(log.details)}</div>
+                  </TableCell>
                 </TableRow>
               ))
             )}

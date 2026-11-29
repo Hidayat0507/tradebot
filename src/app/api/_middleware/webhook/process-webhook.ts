@@ -2,7 +2,7 @@ import { enableTestnet } from '@/lib/exchanges/testnet';
 import type { TradingViewSignal } from '@/types';
 import { ApiError } from '../api-handler';
 import { createExchangeClient, validateMarket } from '../exchange-middleware';
-import { logger, normalizeError } from '@/lib/logging';
+import { recordBotActivity } from '@/lib/bot-activity';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/database/schema';
 import { BotData } from './execute-trade';
@@ -23,7 +23,15 @@ export async function processWebhookAlert(
       const { order, calculatedAmount } = await executeTrade(
         {} as Parameters<typeof executeTrade>[0], alert, alert.price ?? 0, bot
       );
-      return await saveTrade(supabase, bot.user_id, bot.id, order, alert, alert.price!, calculatedAmount);
+      const trade = await saveTrade(supabase, bot.user_id, bot.id, order, alert, alert.price!, calculatedAmount);
+      await recordBotActivity(supabase, bot, { event: 'order_placed' });
+      await recordBotActivity(supabase, bot, { event: 'order_filled' });
+      if (alert.action === 'sell' && trade.size < calculatedAmount) {
+        await recordBotActivity(supabase, bot, {
+          event: 'paper_sell_clamped', requestedQuantity: calculatedAmount, filledQuantity: trade.size,
+        });
+      }
+      return trade;
     }
 
     validateOrderSafety(alert, bot);
@@ -56,20 +64,16 @@ export async function processWebhookAlert(
     // Execute trade
     const { order, calculatedAmount } = await executeTrade(exchange_client, alert, tradePrice, bot);
 
-    // Save trade to database
-    const trade = await saveTrade(supabase, bot.user_id, bot.id, order, alert, tradePrice, calculatedAmount);
-
-    logger.info('Trade executed successfully', {
-      botId: alert.bot_id,
-      symbol: alert.symbol,
-      action: alert.action,
-      price: tradePrice,
-      amount: calculatedAmount
-    });
-
-    return trade;
+    const failed = order.status === 'rejected' || order.status === 'canceled' || order.status === 'expired';
+    await recordBotActivity(supabase, bot, { event: failed ? 'order_failed' : 'order_placed' });
+    if (order.status === 'closed' || (order.filled ?? 0) > 0) {
+      await recordBotActivity(supabase, bot, { event: 'order_filled' });
+    }
+    return await saveTrade(supabase, bot.user_id, bot.id, order, alert, tradePrice, calculatedAmount);
   } catch (error) {
-    logger.error('Failed to process webhook alert', normalizeError(error), { alert });
+    if (!(error instanceof ApiError) || error.statusCode >= 500) {
+      await recordBotActivity(supabase, bot, { event: 'order_failed' });
+    }
     throw error;
   }
 }

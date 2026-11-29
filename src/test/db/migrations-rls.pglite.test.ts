@@ -178,3 +178,42 @@ describe('B3 atomic paper fills', () => {
     })
   })
 })
+
+describe('B4 owner-scoped bot activity', () => {
+  it('records create, update, start, and stop from direct authenticated bot writes without storing row data', async () => {
+    const bot = '10000000-0000-0000-0000-000000000004'
+    await as('authenticated', A, async () => {
+      await db.exec(`insert into public.bots (id, user_id, name, exchange, pair, max_position_size)
+        values ('${bot}', '${A}', 'fixture name', 'bitget', 'ETH/USDT', 1);
+        update public.bots set name = 'updated fixture name' where id = '${bot}';
+        update public.bots set enabled = true where id = '${bot}';
+        update public.bots set enabled = false where id = '${bot}';`)
+      expect(await rows(`select message, details from public.logs where bot_id = '${bot}' order by timestamp`))
+        .toEqual(['Bot created', 'Bot updated', 'Bot started', 'Bot stopped'].map(message => ({ message, details: null })))
+      expect(await fails(`insert into public.logs (user_id, bot_id, type, message)
+        values ('${A}', '${bot}', 'success', 'forged')`)).toMatch(/permission denied/)
+    })
+    await as('authenticated', B, async () => {
+      expect(await rows(`select message from public.logs where bot_id = '${bot}'`)).toEqual([])
+      expect(await fails(`delete from public.logs where bot_id = '${bot}'`)).toMatch(/permission denied/)
+    })
+  })
+
+  it('prunes expired activity on write, bounds the content and lets bot writes succeed when logging fails', async () => {
+    const bot = '10000000-0000-0000-0000-000000000004'
+    await db.exec(`insert into public.logs (user_id, bot_id, timestamp, type, message)
+      values ('${A}', '${bot}', now() - interval '91 days', 'info', 'old')`)
+    expect(await rows(`select id from public.logs where bot_id = '${bot}' and message = 'old'`)).toEqual([])
+    expect(await fails(`insert into public.logs (user_id, bot_id, type, message)
+      values ('${A}', '${bot}', 'info', repeat('x', 161))`)).toMatch(/logs_content_size/)
+    await db.exec(`alter table public.logs add constraint break_activity_test check (message <> 'Bot started') not valid`)
+    try {
+      await as('authenticated', A, async () => {
+        await db.exec(`update public.bots set enabled = true where id = '${bot}'`)
+        expect(await rows(`select enabled from public.bots where id = '${bot}'`)).toEqual([{ enabled: true }])
+      })
+    } finally {
+      await db.exec('alter table public.logs drop constraint break_activity_test')
+    }
+  })
+})

@@ -1,5 +1,5 @@
 /** Browser regressions against the isolated app with a fresh password login. */
-export async function testBrowser({ chromium, base, email, password, botId, regression }) {
+export async function testBrowser({ chromium, base, email, password, botId, regression, fillWebhook }) {
   const browser = await chromium.launch()
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } })
@@ -71,6 +71,16 @@ export async function testBrowser({ chromium, base, email, password, botId, regr
         && await page.getByRole('textbox', { name: 'Filter trades' }).count() === 1
         && await page.getByRole('textbox', { name: 'Search logs' }).count() === 1
         && await page.getByRole('combobox', { name: 'Filter logs by type' }).count() === 1
+    })
+    await regression('B4 Activity Logs shows a webhook fill and honors type and text filters', async () => {
+      if ((await fillWebhook()).status !== 200) return false
+      await visit('/logs')
+      await page.getByRole('cell', { name: 'Order filled', exact: true }).waitFor()
+      await page.getByRole('textbox', { name: 'Search logs' }).fill('Order')
+      await page.getByRole('combobox', { name: 'Filter logs by type' }).click()
+      await page.getByRole('option', { name: 'Success' }).click()
+      return await page.getByRole('cell', { name: 'Order filled', exact: true }).isVisible()
+        && await page.getByRole('cell', { name: 'Order placed', exact: true }).count() === 0
     })
     await regression('B13 bot deletion opens a labelled modal and Escape returns focus', async () => {
       await visit('/bots')

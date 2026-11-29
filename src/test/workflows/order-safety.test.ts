@@ -50,7 +50,8 @@ describe('webhook server order safety', () => {
     query.limit.mockReturnValue(query);
     mocks.select.mockReturnValue(query);
     mocks.botSingle.mockResolvedValue({ data: { ...bot, enabled: true, max_position_size: 0.01 }, error: null });
-    mocks.from.mockReturnValue({ insert: mocks.insert, select: mocks.select });
+    mocks.from.mockImplementation((table: string) => table === 'logs'
+      ? { insert: () => ({ abortSignal: async () => ({ error: null }) }) } : { insert: mocks.insert, select: mocks.select });
     mocks.insert.mockReturnValue({ select: () => ({ single: mocks.single }) });
     mocks.single.mockResolvedValue({ data: { id: 'trade', external_id: 'mock' }, error: null });
     mocks.rpc.mockResolvedValue({ data: [{ id: 'paper-fill', external_id: 'paper-mock' }], error: null });

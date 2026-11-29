@@ -2,7 +2,6 @@ import { assertTestnetClient } from '@/lib/exchanges/testnet';
 import { createHash } from 'crypto';
 import type { TradingViewSignal } from '@/types';
 import { ApiError } from '../api-handler';
-import { logger, normalizeError } from '@/lib/logging';
 import type { ExchangeClient, OrderResult } from '@/types/exchange';
 
 export interface BotData {
@@ -126,10 +125,8 @@ export async function executeTrade(
       });
     return { order, calculatedAmount: amount };
   } catch (error: unknown) {
-    const normalizedError = normalizeError(error);
-    logger.error('Failed to execute trade', normalizedError, { symbol: alert.symbol, action: alert.action });
     if (error instanceof ApiError) throw error;
-    throw new ApiError(`Failed to execute trade: ${normalizedError.message}`, 500);
+    throw new ApiError('Failed to execute trade', 500);
   }
 }
 

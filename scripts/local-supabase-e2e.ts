@@ -134,7 +134,11 @@ async function main() {
       const { chromium } = require(process.env.TRADEBOT_PLAYWRIGHT_MODULE)
       const spec = pathToFileURL(resolve(root, 'scripts/local-supabase-browser.mjs')).href
       const { testBrowser } = await import(spec)
-      await testBrowser({ chromium, base, email: b.email, password: b.password, botId: botB.id, regression })
+      const fillWebhook = () => request('/api/webhook', '', 'POST', {
+        bot_id: botB.id, secret: botB.webhook_secret, symbol: 'ETH/USDC:USDC', action: 'buy',
+        amount: 0.01, price: 2500, ts: new Date().toISOString(), alert_id: randomUUID(),
+      })
+      await testBrowser({ chromium, base, email: b.email, password: b.password, botId: botB.id, regression, fillWebhook })
     }
     const stored = await admin.from('bots').select('api_secret, webhook_secret').eq('id', botA.id).single()
     check(stored.data?.api_secret.startsWith('v1:') && stored.data?.webhook_secret.startsWith('sha256:'), 'credentials encrypted and webhook secret hashed at rest')
@@ -244,6 +248,16 @@ async function main() {
     const alertWith = (fields: Record<string, unknown>) => request('/api/webhook', '', 'POST', {
       ...payload, ...fields, alert_id: randomUUID(), ts: new Date().toISOString(),
     })
+    await regression('B4 webhook and bot lifecycle events are written for the owner only', async () => {
+      const owner = await a.client.from('logs').select('message, details').eq('bot_id', botA.id)
+      const other = await b.client.from('logs').select('id').eq('bot_id', botA.id)
+      const messages = new Set(owner.data?.map((row: { message: string }) => row.message))
+      return !owner.error && !other.error && other.data.length === 0
+        && ['Bot created', 'Bot updated', 'Bot started', 'Bot stopped', 'Webhook received',
+          'Webhook rejected', 'Order placed', 'Order filled'].every(message => messages.has(message))
+        && owner.data.some((row: { details: unknown }) => row.details && typeof row.details === 'object' && 'reason' in row.details && row.details.reason === 'invalid_secret')
+        && !JSON.stringify(owner.data).includes(botA.webhook_secret)
+    })
     await regression('B3 50 ETH sell clamps to held quantity, then a repeated sell writes nothing', async () => {
       const entry = await alertWith({ price: 2000, amount: 0.25 })
       const oversell = await alertWith({ action: 'sell', price: 2500, amount: 50 })
@@ -267,6 +281,12 @@ async function main() {
       return partial.status === 200 && partial.data.data.trade.pnl === 110
         && exact?.data.data.trade.size === 0.2 && exact.data.data.trade.pnl === 40
         && concurrent.filter(result => result.status === 400).length === 1
+    })
+    await regression('B4 clamped sells log requested and filled quantities', async () => {
+      const { data } = await a.client.from('logs').select('details').eq('bot_id', botA.id)
+        .eq('message', 'Paper sell clamped to held quantity').single()
+      return Boolean(data?.details && typeof data.details === 'object' && 'requestedQuantity' in data.details
+        && data.details.requestedQuantity === 50 && 'filledQuantity' in data.details && data.details.filledQuantity === 0.25)
     })
     await assertOwnRows(a.client, 'trades', a.id)
     check((await b.client.from('trades').select('id').eq('bot_id', botA.id)).data?.length === 0, 'other user cannot read paper fills')

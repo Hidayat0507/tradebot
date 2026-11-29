@@ -1,5 +1,6 @@
 import type { TradingViewSignal } from '@/types';
 import { ApiError } from '../api-handler';
+import { WebhookRejection } from './rejection';
 import { logger, normalizeError } from '@/lib/logging';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OrderResult } from '@/types/exchange';
@@ -24,7 +25,7 @@ export async function saveTrade(
       p_price: order.price || order.average || price, p_symbols: [alert.symbol.trim().toUpperCase()],
     });
     if (error) throw new ApiError('Failed to save paper fill', 500);
-    if (!data?.length) throw new ApiError('No paper position to sell', 400);
+    if (!data?.length) throw new WebhookRejection('No paper position to sell', 400, 'no_paper_position');
     return data[0];
   }
 
