@@ -1,5 +1,7 @@
 import type { TradingViewSignal } from '@/types'
 import type { BotData } from '@/app/api/_middleware/webhook/execute-trade'
+import { WebhookRejection } from '@/app/api/_middleware/webhook/rejection'
+import { recordBotActivity } from '@/lib/bot-activity'
 import { evaluate } from './runtime'
 import type { Candle, Signal, StrategyDefinition } from './types'
 
@@ -25,7 +27,7 @@ export interface SchedulerDeps {
   fetchCandles(exchange: string, symbol: string, timeframe: string, limit: number): Promise<Candle[]>
   /** durable idempotency claim (signals table); false if already claimed */
   claimSignal(botId: string, alertId: string, tsIso: string): Promise<boolean>
-  /** existing order path; called only with a paper or testnet bot */
+  /** Existing paper/testnet order path; null means skipped without a fill. */
   executeOrder(alert: TradingViewSignal, bot: BotData): Promise<unknown>
   /** advance cursor; lastSignal is the newest order sent this tick (for the dashboard) */
   saveCursor(botId: string, lastCandleTime: number, lastSignal?: { time: number; summary: string }): Promise<void>
@@ -132,20 +134,38 @@ export async function runPaperTick(deps: SchedulerDeps, candleLimit = 500): Prom
       const cursor = s.lastCandleTime ?? closed[closed.length - 2].time
       const intents = signalsToIntents(evaluate(s.definition, closed), closed).filter((i) => i.time > cursor)
       let orders = 0
+      let orderFailed = false
+      let claimFailed = false
       let lastSignal: { time: number; summary: string } | undefined
       for (const [seq, intent] of intents.entries()) {
         const alertId = `pine:${botId}:${intent.time}:${seq}:${intent.side}`
         const ts = new Date(intent.time + tf).toISOString()
-        if (!(await deps.claimSignal(botId, alertId, ts))) continue
-        await deps.executeOrder({
-          bot_id: botId, symbol: s.bot.pair, action: intent.side, price: intent.price,
-          amount: s.paperQuoteSize / intent.price, alert_id: alertId, ts, strategy: s.definition.name,
-        }, routedBot)
+        try {
+          if (!(await deps.claimSignal(botId, alertId, ts))) continue
+        } catch {
+          claimFailed = true
+          console.error('Strategy order intent failed', { botId, stage: 'claim' })
+          continue
+        }
+        try {
+          const trade = await deps.executeOrder({
+            bot_id: botId, symbol: s.bot.pair, action: intent.side, price: intent.price,
+            amount: s.paperQuoteSize / intent.price, alert_id: alertId, ts, strategy: s.definition.name,
+          }, routedBot)
+          if (trade === null) continue
+        } catch {
+          orderFailed = true
+          console.error('Strategy order intent failed', { botId, stage: 'execute' })
+          continue
+        }
         orders++
         lastSignal = { time: intent.time, summary: `${intent.side} ${intent.reason} @ ${intent.price}` }
       }
-      await deps.saveCursor(botId, lastClosed, lastSignal)
-      results.push({ botId, status: 'ok', orders })
+      // A failed claim can be retried from the old cursor. Executed intents already have durable claims.
+      if (!claimFailed) await deps.saveCursor(botId, lastClosed, lastSignal)
+      results.push(claimFailed || orderFailed
+        ? { botId, status: 'error', orders, detail: 'One or more order intents failed' }
+        : { botId, status: 'ok', orders })
     } catch (e) {
       results.push({ botId, status: 'error', orders: 0, detail: (e as Error).message })
     }
@@ -160,8 +180,7 @@ export async function runPaperTick(deps: SchedulerDeps, candleLimit = 500): Prom
 export function paperOrderPath(supabase: unknown): SchedulerDeps['executeOrder'] {
   return async (alert, bot) => {
     if (bot.mode !== 'paper') throw new Error('in-app strategies are paper only')
-    const { processWebhookAlert } = await import('@/app/api/_middleware/webhook/process-webhook')
-    return processWebhookAlert(alert, bot, supabase as Parameters<typeof processWebhookAlert>[2])
+    return schedulerOrderPath(supabase)(alert, bot)
   }
 }
 
@@ -170,6 +189,13 @@ export function schedulerOrderPath(supabase: unknown): SchedulerDeps['executeOrd
   return async (alert, bot) => {
     if (bot.mode !== 'paper' && bot.mode !== 'testnet') throw new Error('in-app strategies allow paper/testnet only')
     const { processWebhookAlert } = await import('@/app/api/_middleware/webhook/process-webhook')
-    return processWebhookAlert(alert, bot, supabase as Parameters<typeof processWebhookAlert>[2])
+    const client = supabase as Parameters<typeof processWebhookAlert>[2]
+    try {
+      return await processWebhookAlert(alert, bot, client)
+    } catch (error) {
+      if (!(error instanceof WebhookRejection) || error.reason !== 'no_paper_position') throw error
+      await recordBotActivity(client, bot, { event: 'paper_sell_skipped_flat' })
+      return null
+    }
   }
 }

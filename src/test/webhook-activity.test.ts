@@ -9,7 +9,7 @@ const bot = { id: '7cc4d715-d597-4bbb-9bd5-5ea190d641c7', user_id: 'owner', enab
 vi.mock('@/utils/supabase/server', () => ({
   createServiceClient: () => ({
     from: (table: string) => {
-      if (table === 'bots') return { select: () => ({ eq: () => ({ single: async () => ({ data: bot }) }) }) }
+      if (table === 'bots') return { select: () => ({ eq: () => ({ single: async () => ({ data: bot }), maybeSingle: async () => ({ data: bot }) }) }) }
       if (table === 'signals') return { insert: mocks.claim }
       if (table === 'logs') return { insert: (...args: unknown[]) => ({ abortSignal: () => mocks.log(...args) }) }
       if (table === 'trades') return { insert: () => ({ select: () => ({ single: async () => ({ data: { size: 0.25 }, error: null }) }) }) }
@@ -42,11 +42,23 @@ describe('B4 webhook activity', () => {
       expect(JSON.stringify(row)).not.toContain(bot.webhook_secret)
     }
   })
-  it('records webhook rejected with a reason and no submitted credentials', async () => {
-    expect((await post({ secret: 'private-fixture' })).status).toBe(401)
+  it.each([
+    ['wrong secret', { secret: 'private-fixture' }, 401],
+    ['missing secret', { secret: undefined }, 400],
+    ['invalid payload and wrong secret', { action: 'unknown', secret: 'private-fixture' }, 400],
+  ])('keeps owner activity untouched for %s', async (_label, fields, status) => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect((await post(fields)).status).toBe(status)
+    expect(events()).toEqual([])
+    expect(warning).toHaveBeenCalledWith('Unauthenticated webhook rejected')
+    expect(JSON.stringify(warning.mock.calls)).not.toContain('private-fixture')
+    expect(mocks.claim).not.toHaveBeenCalled()
+  })
+  it('records a verified-secret rejection for an invalid payload', async () => {
+    expect((await post({ action: 'unknown' })).status).toBe(400)
     expect(events()).toEqual(['Webhook received', 'Webhook rejected'])
-    expect(mocks.log.mock.lastCall?.[0]).toMatchObject({ details: { reason: 'invalid_secret' } })
-    expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('private-fixture')
+    expect(mocks.log.mock.lastCall?.[0]).toMatchObject({ details: { reason: 'invalid_alert' } })
+    expect(mocks.claim).not.toHaveBeenCalled()
   })
   it('records symbol_mismatch before any paper fill', async () => {
     expect((await post({ symbol: 'DOGE/USDT' })).status).toBe(400)
