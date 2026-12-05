@@ -56,6 +56,35 @@ describe('migrations apply on real Postgres', () => {
   })
 })
 
+describe('authenticated trades are read-only', () => {
+  it.each([
+    ['insert', (user: string, bot: string) => `insert into public.trades
+      (user_id, bot_id, external_id, symbol, side, status, size, price)
+      values ('${user}', '${bot}', 'paper-client-fixture', 'BTC/USDT', 'buy', 'filled', 1, 100)`],
+    ['update', (user: string) => `update public.trades set price = 1 where user_id = '${user}'`],
+    ['delete', (user: string) => `delete from public.trades where user_id = '${user}'`],
+  ] as const)('denies %s on both own and other trades', async (_verb, statement) => {
+    await as('authenticated', A, async () => {
+      const attempts = []
+      // Keep fixtures unchanged even when these tests run against a permissive baseline.
+      for (const [owner, bot] of [[A, BOT_A], [B, BOT_B]]) {
+        await db.exec('begin;')
+        try {
+          attempts.push(await fails(statement(owner, bot)))
+        } finally {
+          await db.exec('rollback;')
+        }
+      }
+      expect(attempts).toEqual([expect.stringMatching(/permission denied/), expect.stringMatching(/permission denied/)])
+    })
+  })
+  it('allows owner-scoped trade reads', async () => {
+    await as('authenticated', A, async () => {
+      expect(await rows('select distinct user_id from public.trades')).toEqual([{ user_id: A }])
+    })
+  })
+})
+
 describe('signals (after fix)', () => {
   it('service role can claim; duplicate claim → unique violation; users have no access', async () => {
     await as('service_role', null, async () => {

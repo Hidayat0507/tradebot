@@ -317,6 +317,23 @@ async function main() {
     })
     await assertOwnRows(a.client, 'trades', a.id)
     check((await b.client.from('trades').select('id').eq('bot_id', botA.id)).data?.length === 0, 'other user cannot read paper fills')
+    for (const [scope, userId, botId] of [['own', a.id, botA.id], ['other', b.id, botB.id]]) {
+      await regression(`authenticated client cannot insert ${scope} trades`, async () => {
+        const { error } = await a.client.from('trades').insert({
+          user_id: userId, bot_id: botId, external_id: 'paper-client-fixture',
+          symbol: payload.symbol, side: 'buy', status: 'filled', size: 1, price: 3000,
+        })
+        return error?.code === '42501'
+      })
+      await regression(`authenticated client cannot update ${scope} trades`, async () => {
+        const { error } = await a.client.from('trades').update({ price: 1 }).eq('bot_id', botId)
+        return error?.code === '42501'
+      })
+      await regression(`authenticated client cannot delete ${scope} trades`, async () => {
+        const { error } = await a.client.from('trades').delete().eq('bot_id', botId)
+        return error?.code === '42501'
+      })
+    }
     for (const user of [a, b]) {
       assert.equal((await admin.from('logs').insert({ user_id: user.id, bot_id: user.id === a.id ? botA.id : botB.id, type: 'info', message: 'local fixture' })).error, null)
       assert.equal((await admin.from('user_subscriptions').insert({ user_id: user.id, plan: 'free' })).error, null)
