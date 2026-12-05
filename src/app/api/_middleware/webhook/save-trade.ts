@@ -1,7 +1,6 @@
 import type { TradingViewSignal } from '@/types';
 import { ApiError } from '../api-handler';
 import { WebhookRejection } from './rejection';
-import { logger, normalizeError } from '@/lib/logging';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OrderResult } from '@/types/exchange';
 import type { Database } from '@/lib/database/schema';
@@ -65,14 +64,6 @@ export async function saveTrade(
     pnl: pnl
   };
 
-  logger.info('Saving trade to database', { 
-    trade,
-    botId,
-    userId,
-    orderAmount: order.amount,
-    calculatedAmount
-  });
-
   // Insert trade into database
   const { data, error } = await supabase
     .from('trades')
@@ -80,30 +71,7 @@ export async function saveTrade(
     .select()
     .single();
 
-  if (error) {
-    const err = normalizeError(error)
-    logger.error('Failed to save trade', err, { botId, symbol: alert.symbol });
-    
-    // For debugging purposes, let's log more details about the RLS issue
-    if (error.message.includes('row-level security')) {
-      logger.error(
-        'RLS policy violation details',
-        new Error('Row-level security violation'),
-        {
-          userId,
-          tradeUserId: trade.user_id,
-        }
-      );
-    }
-    
-    throw new ApiError(`Failed to save trade: ${error.message}`, 500);
-  }
-
-  logger.info('Trade saved successfully', {
-    tradeId: data.id,
-    botId,
-    symbol: alert.symbol
-  });
+  if (error || !data) throw new ApiError('Failed to save trade', 500);
 
   return data;
-} 
+}
