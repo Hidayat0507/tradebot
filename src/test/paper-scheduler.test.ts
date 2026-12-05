@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { runPaperTick, signalsToIntents, type SchedulerDeps, type ScheduledStrategy } from '@/lib/strategy/paper-scheduler'
+import { runPaperTick, schedulerOrderPath, signalsToIntents, type SchedulerDeps, type ScheduledStrategy } from '@/lib/strategy/paper-scheduler'
 import { parsePine } from '@/lib/strategy/pine/parser'
 import { SAMPLE_PINE } from '@/lib/strategy/samples'
 import { sampleCandles } from '@/lib/strategy/sample-candles'
@@ -67,6 +67,38 @@ describe('runPaperTick', () => {
     const r = await runPaperTick(deps)
     expect(r[0].orders).toBe(3)
     expect(deps.executeOrder.mock.calls.map((c) => c[0].action)).toEqual(['sell', 'buy', 'sell'])
+  })
+  it('logs a flat paper sell as a skip and executes the later buy before advancing the cursor', async () => {
+    const { deps } = setup({ lastCandleTime: intents[0].time }, intents[2].index)
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ data: [], error: null })
+      .mockResolvedValueOnce({ data: [{ size: 1 }], error: null })
+    const insert = vi.fn(() => ({ abortSignal: async () => ({ error: null }) }))
+    const from = vi.fn(() => ({ insert }))
+    deps.executeOrder.mockImplementation(schedulerOrderPath({ rpc, from }))
+
+    expect(await runPaperTick(deps)).toEqual([{ botId: bot.id, status: 'ok', orders: 1 }])
+    expect(rpc.mock.calls.map(([, args]) => args.p_side)).toEqual(['sell', 'buy'])
+    expect(insert.mock.calls).toEqual([
+      [expect.objectContaining({ details: { reason: 'paper_sell_skipped_flat' } })],
+      [expect.objectContaining({ message: 'Order placed' })],
+      [expect.objectContaining({ message: 'Order filled' })],
+    ])
+    expect(from.mock.calls).toEqual([['logs'], ['logs'], ['logs']])
+    expect(deps.saveCursor).toHaveBeenCalledWith(bot.id, intents[2].time, expect.objectContaining({ time: intents[2].time }))
+  })
+  it('reports an order error without blocking later intents or logging the exception text', async () => {
+    const { deps } = setup({ lastCandleTime: intents[0].time }, intents[2].index)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      deps.executeOrder.mockRejectedValueOnce(new Error('private fixture'))
+      expect(await runPaperTick(deps)).toEqual([{ botId: bot.id, status: 'error', orders: 1, detail: 'One or more order intents failed' }])
+      expect(deps.executeOrder).toHaveBeenCalledTimes(2)
+      expect(deps.saveCursor).toHaveBeenCalledWith(bot.id, intents[2].time, expect.objectContaining({ time: intents[2].time }))
+      expect(log).toHaveBeenCalledWith('Strategy order intent failed', { botId: bot.id, stage: 'execute' })
+    } finally {
+      log.mockRestore()
+    }
   })
   it('ignores the still-open candle and isolates per-bot errors', async () => {
     const { deps } = setup()
