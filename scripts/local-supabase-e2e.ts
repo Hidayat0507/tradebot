@@ -236,6 +236,22 @@ async function main() {
 
     const payload = { bot_id: botA.id, secret: botA.webhook_secret, symbol: 'ETH/USDC:USDC',
       action: 'buy', amount: 0.01, price: 3000, ts: new Date().toISOString(), alert_id: randomUUID() }
+    await regression('unauthenticated webhooks leave owner activity and retention untouched', async () => {
+      const fixture = await admin.from('logs').insert({
+        bot_id: botA.id, user_id: a.id, type: 'info', message: 'retention fixture',
+      }).select('id').single()
+      if (fixture.error) return false
+      const backdated = await admin.from('logs').update({ timestamp: '2000-01-01T00:00:00Z' }).eq('id', fixture.data.id)
+      if (backdated.error) return false
+      const activity = () => a.client.from('logs').select('id').order('id').eq('bot_id', botA.id)
+      const before = await activity()
+      const badSecret = await request('/api/webhook', '', 'POST', { ...payload, secret: 'incorrect' })
+      const invalid = await request('/api/webhook', '', 'POST', { ...payload, secret: undefined, action: 'unknown' })
+      const after = await activity()
+      return badSecret.status === 401 && invalid.status === 400 && !before.error && !after.error
+        && before.data.some(row => row.id === fixture.data.id)
+        && JSON.stringify(after.data) === JSON.stringify(before.data)
+    })
     check((await request('/api/webhook', '', 'POST', { ...payload, secret: 'incorrect' })).status === 401, 'webhook rejects invalid secret')
     check((await request('/api/webhook', '', 'POST', { ...payload, ts: '2000-01-01T00:00:00Z' })).status === 400, 'webhook rejects stale timestamp')
     const buy = await request('/api/webhook', '', 'POST', payload)
@@ -253,7 +269,7 @@ async function main() {
       return !owner.error && !other.error && other.data.length === 0
         && ['Bot created', 'Bot updated', 'Bot started', 'Bot stopped', 'Webhook received',
           'Webhook rejected', 'Order placed', 'Order filled'].every(message => messages.has(message))
-        && owner.data.some((row: { details: unknown }) => row.details && typeof row.details === 'object' && 'reason' in row.details && row.details.reason === 'invalid_secret')
+        && owner.data.some((row: { details: unknown }) => row.details && typeof row.details === 'object' && 'reason' in row.details && row.details.reason === 'invalid_alert')
         && !JSON.stringify(owner.data).includes(botA.webhook_secret)
     })
     await regression('B3 50 ETH sell clamps to held quantity, then a repeated sell writes nothing', async () => {

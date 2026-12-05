@@ -12,7 +12,7 @@ const events = {
 } as const
 
 export type WebhookRejectionReason =
-  | 'invalid_alert' | 'disabled_bot' | 'invalid_secret' | 'rate_limit'
+  | 'invalid_alert' | 'disabled_bot' | 'rate_limit'
   | 'duplicate_alert' | 'invalid_order' | 'symbol_mismatch' | 'no_paper_position'
 
 type Activity =
