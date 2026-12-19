@@ -34,3 +34,27 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
           NEXT_PUBLIC_SUPABASE_ANON_KEY: dummy-anon-key
+
+  local-supabase:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      TRADING_MODE: paper
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.122.0
+      - run: npm ci
+      - name: Use the pinned CLI in the local runner
+        run: ln -sf "$(command -v supabase)" node_modules/.bin/supabase
+      - name: Local pgTAP and HTTP API e2e
+        run: npm run test:e2e:local
+      - name: Stop local Supabase
+        if: always()
+        run: npm run supabase:stop

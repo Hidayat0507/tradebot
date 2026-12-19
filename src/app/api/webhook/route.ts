@@ -21,18 +21,12 @@ function verifySecret(provided: unknown, stored: string): boolean {
   return expected.length === actual.length && timingSafeEqual(actual, expected)
 }
 
-async function logInvalidAlert(botId: unknown) {
-  // Without a known bot there is no owner to associate with an invalid request.
-  if (typeof botId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(botId.trim())) return
+function validateAlert(data: Record<string, unknown>) {
   try {
-    const service = createServiceClient()
-    const { data, error } = await service.from('bots').select('id, user_id').eq('id', botId.trim()).maybeSingle()
-    if (error) { console.warn('Could not resolve bot activity owner'); return }
-    if (!data) return
-    await recordBotActivity(service, data, { event: 'webhook_received' })
-    await recordBotActivity(service, data, { event: 'webhook_rejected', reason: 'invalid_alert' })
-  } catch {
-    console.warn('Could not resolve bot activity owner')
+    return { alert: validateWebhookAlert(data) }
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.statusCode >= 500) throw error
+    return { error }
   }
 }
 
@@ -42,28 +36,32 @@ export async function POST(request: NextRequest) {
   try {
     if (!await rateLimiter.consume(`webhook:ip:${requestIp(request)}`, 60, 60000)) return rateLimitResponse()
     const data = await parseJsonObject(request)
-    let alert: ReturnType<typeof validateWebhookAlert>
-    try {
-      alert = validateWebhookAlert(data)
-    } catch (error) {
-      await logInvalidAlert(data.bot_id)
-      throw error
+    const validation = validateAlert(data)
+
+    // Preserve validation responses while allowing a malformed alert with valid credentials
+    // to appear in the owner's activity. An eligible malformed alert needs a UUID and secret.
+    const botId = validation.alert?.bot_id.trim() ?? (typeof data.bot_id === 'string' ? data.bot_id.trim() : '')
+    if (validation.error && (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(botId)
+      || typeof data.secret !== 'string' || !data.secret)) {
+      throw validation.error
     }
 
     const service = createServiceClient()
     const { data: bot, error } = await service
       .from('bots')
       .select('id, exchange, api_key, api_secret, password, enabled, user_id, webhook_secret, name, pair, max_position_size, mode')
-      .eq('id', alert.bot_id.trim())
+      .eq('id', botId)
       .single()
-    if (error || !bot) throw new ApiError('Bot not found', 404)
+    if (error || !bot) throw validation.error ?? new ApiError('Bot not found', 404)
+    if (!verifySecret(data.secret, bot.webhook_secret)) {
+      throw validation.error ?? new ApiError('Invalid webhook secret', 401)
+    }
 
     activity = { service, bot }
     await recordBotActivity(service, bot, { event: 'webhook_received' })
+    if (validation.error) throw new WebhookRejection(validation.error.message, validation.error.statusCode, 'invalid_alert')
+    const alert = validation.alert
     if (bot.enabled === false) throw new WebhookRejection('Bot is disabled', 403, 'disabled_bot')
-    if (!verifySecret(data.secret, bot.webhook_secret)) {
-      throw new WebhookRejection('Invalid webhook secret', 401, 'invalid_secret')
-    }
 
     // Per-bot budget only after auth, so a caller without the secret cannot starve a bot.
     if (!await rateLimiter.consume(`webhook:bot:${bot.id}`, 30, 60000)) {
@@ -94,6 +92,8 @@ export async function POST(request: NextRequest) {
       await recordBotActivity(activity.service, activity.bot, { event: 'webhook_rejected', reason })
     } else if (activity && !claimed) {
       await recordBotActivity(activity.service, activity.bot, { event: 'order_failed' })
+    } else if (!activity && error instanceof ApiError && error.statusCode < 500) {
+      console.warn('Unauthenticated webhook rejected')
     }
     return handleApiError(error instanceof ApiError ? error : new ApiError('Failed to process webhook', 500))
   }

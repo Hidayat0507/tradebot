@@ -33,12 +33,12 @@ select lives_ok($$insert into public.bots (user_id, name, exchange, pair, max_po
 select throws_ok($$insert into public.bots (user_id, name, exchange, pair, max_position_size) values ('10000000-0000-0000-0000-000000000002', 'client', 'bitget', 'BTC/USDT', 1)$$, '42501', null, 'bots: cannot insert as another owner');
 select is((select count(*)::integer from public.trades where user_id = '10000000-0000-0000-0000-000000000001'), 1, 'trades: owner can read');
 select is((select count(*)::integer from public.trades where user_id = '10000000-0000-0000-0000-000000000002'), 0, 'trades: cannot read another owner');
-select is(pg_temp.affected($$update public.trades set status = 'CLOSED' where user_id = '10000000-0000-0000-0000-000000000001'$$), 1, 'trades: owner can update');
-select is(pg_temp.affected($$update public.trades set status = 'CLOSED' where user_id = '10000000-0000-0000-0000-000000000002'$$), 0, 'trades: cannot update another owner');
-select is(pg_temp.affected($$delete from public.trades where user_id = '10000000-0000-0000-0000-000000000002'$$), 0, 'trades: cannot delete another owner');
-select lives_ok($$insert into public.trades (user_id, bot_id, external_id, symbol, side, status, size) values ('10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 'client', 'BTC/USDT', 'buy', 'OPEN', 1)$$, 'trades: owner can insert');
-select throws_ok($$insert into public.trades (user_id, bot_id, external_id, symbol, side, status, size) values ('10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', 'client', 'BTC/USDT', 'buy', 'OPEN', 1)$$, '42501', null, 'trades: cannot insert as another owner');
-select throws_ok($$update public.trades set user_id = '10000000-0000-0000-0000-000000000002' where user_id = '10000000-0000-0000-0000-000000000001'$$, '42501', null, 'trades: cannot transfer ownership');
+select throws_ok($$update public.trades set status = 'CLOSED' where user_id = '10000000-0000-0000-0000-000000000001'$$, '42501', null, 'trades: client cannot update own trades');
+select throws_ok($$delete from public.trades where user_id = '10000000-0000-0000-0000-000000000001'$$, '42501', null, 'trades: client cannot delete own trades');
+select throws_ok($$insert into public.trades (user_id, bot_id, external_id, symbol, side, status, size) values ('10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 'paper-client-fixture', 'BTC/USDT', 'buy', 'filled', 1)$$, '42501', null, 'trades: client cannot insert own trades');
+select throws_ok($$update public.trades set status = 'CLOSED' where user_id = '10000000-0000-0000-0000-000000000002'$$, '42501', null, 'trades: client cannot update other trades');
+select throws_ok($$delete from public.trades where user_id = '10000000-0000-0000-0000-000000000002'$$, '42501', null, 'trades: client cannot delete other trades');
+select throws_ok($$insert into public.trades (user_id, bot_id, external_id, symbol, side, status, size) values ('10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', 'paper-client-fixture', 'BTC/USDT', 'buy', 'filled', 1)$$, '42501', null, 'trades: client cannot insert other trades');
 select is((select count(*)::integer from public.logs where user_id = '10000000-0000-0000-0000-000000000001' and message = 'Bot created'), 2, 'logs: owner can read bot creation events');
 select is((select count(*)::integer from public.logs where user_id = '10000000-0000-0000-0000-000000000002'), 0, 'logs: cannot read another owner');
 select throws_ok($$update public.logs set message = 'changed' where user_id = '10000000-0000-0000-0000-000000000001'$$, '42501', null, 'logs: owner cannot edit activity');
@@ -67,12 +67,15 @@ select ok(not has_column_privilege('authenticated', 'public.bots', 'password', '
 select throws_ok($$update public.bots set password = 'forbidden' where user_id = '10000000-0000-0000-0000-000000000001'$$, '42501', null, 'password: update denied at runtime');
 select throws_ok($$update public.bots set user_id = '10000000-0000-0000-0000-000000000002'$$, '42501', null, 'bots: ownership changes denied');
 select throws_ok($$delete from public.logs$$, '42501', null, 'owner cannot directly delete activity');
-select lives_ok($$delete from public.trades$$, 'owner can delete own trades');
 select lives_ok($$delete from public.bots$$, 'owner can delete own bots');
 reset role;
 select is((select count(*)::integer from public.bots where user_id = '10000000-0000-0000-0000-000000000002'), 1, 'other owner bot survives deletes');
 set local role service_role;
 select lives_ok($$update public.bots set api_key = 'service', api_secret = 'service', webhook_secret = 'service', password = 'service' where id = '20000000-0000-0000-0000-000000000002'$$, 'service role can write credentials across owners');
+select is((select external_id from public.record_paper_fill(
+  '20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002',
+  'paper-service-fixture', 'BTC/USDT', 'buy', 1, 100, array['BTC/USDT']
+)), 'paper-service-fixture', 'trades: service role can persist a paper webhook fill');
 reset role;
 set local role anon;
 select throws_ok($$select * from public.bots$$, '42501', null, 'anonymous access denied');

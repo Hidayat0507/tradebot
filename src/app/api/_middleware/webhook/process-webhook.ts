@@ -8,7 +8,7 @@ import { WebhookRejection } from './rejection';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/database/schema';
 import { BotData } from './execute-trade';
-import { executeTrade, validateOrderSafety, isPaperMode, isTestnetMode } from './execute-trade';
+import { executeTrade, validateOrderSafety, isPaperMode, isTestnetMode, signalClientOrderId } from './execute-trade';
 import { saveTrade } from './save-trade';
 
 /**
@@ -25,6 +25,7 @@ export async function processWebhookAlert(
     throw new WebhookRejection('Alert symbol must match the configured bot pair', 400, 'symbol_mismatch')
   }
   const alert = { ...incoming, symbol: pair }
+  let acceptedOrderReference: string | undefined
   try {
     if (isPaperMode(bot)) {
       // No client construction, market lookup, balance fetch, or external price feed.
@@ -72,13 +73,28 @@ export async function processWebhookAlert(
     // Execute trade
     const { order, calculatedAmount } = await executeTrade(exchange_client, alert, tradePrice, { ...bot, pair });
 
-    const failed = order.status === 'rejected' || order.status === 'canceled' || order.status === 'expired';
-    await recordBotActivity(supabase, bot, { event: failed ? 'order_failed' : 'order_placed' });
-    if (order.status === 'closed' || (order.filled ?? 0) > 0) {
+    const hasFill = order.status === 'closed' || (order.filled ?? 0) > 0;
+    const endedWithoutFill = !hasFill && (order.status === 'rejected' || order.status === 'canceled' || order.status === 'expired');
+    if (endedWithoutFill) throw new ApiError('Order rejected by exchange', 502);
+
+    const clientOrderReference = alert.alert_id && signalClientOrderId(bot.id, alert.alert_id, bot.exchange);
+    acceptedOrderReference = typeof order.id === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(order.id)
+      ? order.id
+      : clientOrderReference || 'unavailable';
+    await recordBotActivity(supabase, bot, { event: 'order_placed' });
+    const trade = await saveTrade(supabase, bot.user_id, bot.id, order, alert, tradePrice, calculatedAmount);
+    acceptedOrderReference = undefined;
+    if (hasFill) {
       await recordBotActivity(supabase, bot, { event: 'order_filled' });
     }
-    return await saveTrade(supabase, bot.user_id, bot.id, order, alert, tradePrice, calculatedAmount);
+    return trade;
   } catch (error) {
+    if (acceptedOrderReference) {
+      const message = 'Order placed on exchange but could not be saved';
+      console.error(message, { botId: bot.id, orderReference: acceptedOrderReference });
+      await recordBotActivity(supabase, bot, { event: 'order_persist_failed', orderReference: acceptedOrderReference });
+      throw new ApiError(`${message}. Check your exchange before retrying.`, 500);
+    }
     if (!(error instanceof ApiError) || error.statusCode >= 500) {
       await recordBotActivity(supabase, bot, { event: 'order_failed' });
     }
